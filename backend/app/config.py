@@ -78,6 +78,7 @@ class Config:
         self.ping_interval_seconds = 0.2
         self.ping_timeout_seconds = 1
         self.partial_loss_status = "Warning"  # status for 0% < loss < 100%
+        self.snmp_community = "netops360"
 
         self.backup_schedule_seconds = 0  # 0 disables scheduled backups
         self.backup_on_critical_incident = False
@@ -128,6 +129,7 @@ class Config:
         c.ping_interval_seconds = _env_float("PING_INTERVAL_SECONDS", 0.2)
         c.ping_timeout_seconds = _env_int("PING_TIMEOUT_SECONDS", 1)
         c.partial_loss_status = _env_str("PARTIAL_LOSS_STATUS", "Warning") or "Warning"
+        c.snmp_community = _env_str("NETOPS_SNMP_COMMUNITY", "netops360") or "netops360"
 
         c.backup_schedule_seconds = _env_int("BACKUP_SCHEDULE_SECONDS", 0)
         c.backup_on_critical_incident = _env_bool("BACKUP_ON_CRITICAL_INCIDENT", False)

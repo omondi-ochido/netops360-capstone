@@ -46,6 +46,7 @@ python run.py               # http://localhost:5050
 | `CORS_ALLOWED_ORIGINS` | no | comma-separated; default `http://localhost:5173`; `*` is rejected |
 | `MONITORING_ENABLED` / `MONITORING_INTERVAL_SECONDS` / `PING_COUNT` / `PING_INTERVAL_SECONDS` / `PING_TIMEOUT_SECONDS` | no | defaults true / 30 / 2 / 0.2 / 1 |
 | `PARTIAL_LOSS_STATUS` | no | status for 0% < loss < 100% (`Warning` or `Online`) |
+| `NETOPS_SNMP_COMMUNITY` | no | SNMPv2c community string; defaults to `netops360` |
 | `AUTOMATION_TIMEOUT_SECONDS` / `_MAX_RETRIES` / `_BACKOFF_SECONDS` | no | 10 / 5 / 30 |
 | `BACKUP_SCHEDULE_SECONDS` | no | 0 = scheduled backups off |
 | `BACKUP_ON_CRITICAL_INCIDENT` | no | take an `incident_triggered` backup when a critical incident opens on an SSH device |
@@ -101,7 +102,8 @@ returns `onboarding_required` for new email and OAuth identities.
 
 **Monitoring.** A single daemon thread (started by the app factory, never twice per process) runs a
 cycle every `MONITORING_INTERVAL_SECONDS`. Each device is checked when `monitor_interval_seconds` has
-elapsed. Pings run in parallel (bounded pool) using `subprocess.run([...], shell=False)` with IPs validated
+elapsed. ICMP, TCP, and SNMPv2c checks run in parallel (bounded pool); SNMP queries MIB-2 `sysUpTime`
+and `sysName` over UDP/161 using `NETOPS_SNMP_COMMUNITY`. Pings use `subprocess.run([...], shell=False)` with IPs validated
 by `ipaddress`; packet loss and average RTT are parsed from real `ping` output (Linux and macOS; Windows is
 reported as unsupported). Status: 0% loss `Online`, 100% `Offline`, partial = `PARTIAL_LOSS_STATUS`,
 probe failure `Unknown`, disabled/no-method `Unmonitored`. Every result is stored in `monitoring_logs` and
@@ -156,6 +158,9 @@ review their failed backup row before manually retrying.
 **Switch monitoring.** In production, switches are checked over TCP/22 because the GNS3 Ethernet switches
 do not answer ICMP. Their results are persisted in `monitoring_logs` and available through the
 device-filtered monitoring history endpoint.
+**Switch monitoring.** In production, switches default to TCP/22 because the GNS3 Ethernet switches do
+not answer ICMP; an explicitly configured ICMP or SNMP method is respected. Their results are persisted
+in `monitoring_logs` and available through the device-filtered monitoring history endpoint.
 
 **n8n incident alerting.** The importable workflow is `../automation/workflows/incident-alerting.json`.
 It formats open, acknowledged and recovery alerts and routes to one configured channel: Telegram, Discord,

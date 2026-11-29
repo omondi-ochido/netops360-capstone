@@ -3,7 +3,7 @@
 DEVICE_STATUSES = ("Online", "Offline", "Warning", "Unknown", "Unmonitored")
 DEVICE_TYPES = ("router", "switch", "server", "host", "firewall", "access_point", "other")
 MONITORING_METHODS = ("icmp", "tcp", "snmp", "none")
-SUPPORTED_MONITORING_METHODS = ("icmp",)  # implemented checks
+SUPPORTED_MONITORING_METHODS = ("icmp", "snmp")
 
 RULE_METRICS = ("device_status", "latency_ms", "packet_loss")
 RULE_OPERATORS = ("eq", "neq", "gt", "gte", "lt", "lte")

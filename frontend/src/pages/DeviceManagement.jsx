@@ -4,7 +4,7 @@ import { createDevice, deactivateDevice, fetchDevices, updateDevice } from "../s
 const filters = ["All", "Routers", "Switches", "Hosts", "Servers"];
 const filterTypes = { Routers: "Router", Switches: "Switch", Hosts: "Host", Servers: "Server" };
 const emptyForm = {
-  hostname: "", ipAddress: "", deviceType: "switch", monitoringMethod: "icmp", os: "", site: "main-site",
+  hostname: "", ipAddress: "", deviceType: "switch", monitoringMethod: "tcp", os: "", site: "main-site",
 };
 
 function DeviceManagement({ onViewDevice }) {
@@ -58,7 +58,10 @@ function DeviceManagement({ onViewDevice }) {
 
   const startEdit = (device) => {
     const deviceType = device.deviceType.toLowerCase().replaceAll(" ", "_");
-    const monitoringMethod = device.monitoringMethod?.toLowerCase() === "tcp" ? "tcp" : "icmp";
+    const storedMethod = device.monitoringMethod?.toLowerCase();
+    const monitoringMethod = ["icmp", "tcp", "snmp"].includes(storedMethod)
+      ? storedMethod
+      : deviceType === "switch" ? "tcp" : "icmp";
     setEditingDevice(device);
     setNewDevice({ hostname: device.hostname, ipAddress: device.ipAddress, deviceType,
       monitoringMethod,
@@ -70,7 +73,9 @@ function DeviceManagement({ onViewDevice }) {
     setBusy(true); setError("");
     try {
       const changes = { monitoring_enabled: !device.monitoringEnabled };
-      if (!device.monitoringEnabled && device.monitoringMethod === "none") changes.monitoring_method = "icmp";
+      if (!device.monitoringEnabled && device.monitoringMethod === "none") {
+        changes.monitoring_method = device.deviceType === "Switch" ? "tcp" : "icmp";
+      }
       await updateDevice(device.id, changes); await refreshDevices();
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
@@ -99,7 +104,7 @@ function DeviceManagement({ onViewDevice }) {
         <label><span>Hostname</span><input value={newDevice.hostname} onChange={(e) => setNewDevice({ ...newDevice, hostname: e.target.value })} required /></label>
         <label><span>IP address</span><input value={newDevice.ipAddress} onChange={(e) => setNewDevice({ ...newDevice, ipAddress: e.target.value })} required /></label>
         <label><span>Device type</span><select value={newDevice.deviceType} onChange={(e) => setNewDevice({ ...newDevice, deviceType: e.target.value })}>{["switch", "router", "host", "server", "firewall", "access_point", "other"].map((t) => <option key={t} value={t}>{t.replace("_", " ")}</option>)}</select></label>
-        <label><span>Monitoring protocol</span><select value={newDevice.monitoringMethod} onChange={(e) => setNewDevice({ ...newDevice, monitoringMethod: e.target.value })}><option value="icmp">ICMP</option><option value="tcp">TCP</option></select></label>
+        <label><span>Monitoring protocol</span><select value={newDevice.monitoringMethod} onChange={(e) => setNewDevice({ ...newDevice, monitoringMethod: e.target.value })}><option value="icmp">ICMP</option><option value="tcp">TCP</option><option value="snmp">SNMP</option></select></label>
         <label><span>Operating system</span><input value={newDevice.os} onChange={(e) => setNewDevice({ ...newDevice, os: e.target.value })} /></label>
         <label><span>Site</span><input value={newDevice.site} onChange={(e) => setNewDevice({ ...newDevice, site: e.target.value })} required /></label>
         <button type="submit" className="primary-button" disabled={busy}>{busy ? "Saving..." : editingDevice ? "Update device" : "Save device"}</button>
@@ -115,7 +120,13 @@ function DeviceManagement({ onViewDevice }) {
           <tbody>{visibleDevices.map((device) => <tr key={device.id}>
             <td>{device.hostname}</td><td>{device.ipAddress}</td><td>{device.deviceType}</td><td>{device.site}</td>
             <td><span className={`status-tag ${device.status.toLowerCase()}`}>{device.status}</span></td>
-            <td><span className="status-badge neutral">{device.monitoringMethod?.toLowerCase() === "tcp" ? "TCP" : "ICMP"}</span></td>
+            <td><span className="status-badge neutral">
+              {device.monitoringMethod?.toLowerCase() === "snmp"
+                ? "SNMP"
+                : device.monitoringMethod?.toLowerCase() === "tcp" || device.deviceType === "Switch"
+                  ? "TCP"
+                  : "ICMP"}
+            </span></td>
             <td>{Number.isFinite(device.latencyMs) ? `${device.latencyMs} ms` : "N/A"}</td>
             <td>{Number.isFinite(device.packetLoss) ? `${device.packetLoss}%` : "N/A"}</td>
             <td>{device.monitoringEnabled ? "Enabled" : "Paused"}</td>

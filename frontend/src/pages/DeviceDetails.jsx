@@ -34,7 +34,10 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack }) {
   const deviceType = device?.deviceType?.toLowerCase();
   const isSwitch = deviceType === "switch";
   const canBackup = device?.sshEnabled || deviceType === "router" || deviceType === "switch";
-  const monitoringProtocol = isSwitch || device?.monitoringMethod?.toLowerCase() === "tcp" ? "tcp" : "icmp";
+  const storedMonitoringProtocol = device?.monitoringMethod?.toLowerCase();
+  const monitoringProtocol = storedMonitoringProtocol === "snmp"
+    ? "snmp"
+    : isSwitch || storedMonitoringProtocol === "tcp" ? "tcp" : "icmp";
   const chronologicalHistory = [...history].sort(
     (left, right) => new Date(left.checked_at) - new Date(right.checked_at),
   );
@@ -166,11 +169,12 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack }) {
                 id="device-monitoring-protocol"
                 className="device-select-filter"
                 value={monitoringProtocol}
-                disabled={isUpdatingProtocol || isSwitch}
+                disabled={isUpdatingProtocol}
                 onChange={(event) => void handleProtocolChange(event)}
               >
                 <option value="icmp">ICMP</option>
                 <option value="tcp">TCP</option>
+                <option value="snmp">SNMP</option>
               </select>
               <strong><span className="status-badge neutral">{monitoringProtocol.toUpperCase()}</span></strong>
               {protocolError && <p role="alert">{protocolError}</p>}
@@ -179,7 +183,7 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack }) {
               <label>Monitoring</label>
               <strong>
                 {isSwitch
-                  ? `Enabled via TCP/22 every ${device.monitorIntervalSeconds || 5}s`
+                  ? `Enabled via ${monitoringProtocol === "tcp" ? "TCP/22" : monitoringProtocol.toUpperCase()} every ${device.monitorIntervalSeconds || 5}s`
                   : device.monitoringEnabled
                     ? `Enabled every ${device.monitorIntervalSeconds}s`
                     : "Paused"}

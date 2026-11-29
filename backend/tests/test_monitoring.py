@@ -1,8 +1,10 @@
 import subprocess
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 
+from app.services import monitoring_service
 from app.services.monitoring_service import (
-    MonitoringService, build_ping_command, classify, parse_ping_output, ping_host,
+    MonitoringService, _check_snmp, build_ping_command, classify, parse_ping_output, ping_host,
 )
 from tests.helpers import ping_result
 
@@ -28,6 +30,23 @@ round-trip min/avg/max/stddev = 1.1/2.2/3.3/0.4 ms
 
 def runner(stdout, returncode=0):
     return lambda cmd, **kw: SimpleNamespace(stdout=stdout, stderr="", returncode=returncode)
+
+
+def install_fake_snmp(monkeypatch, response):
+    package = ModuleType("pysnmp")
+    package.__path__ = []
+    hlapi = ModuleType("pysnmp.hlapi")
+    calls = []
+    hlapi.SnmpEngine = lambda: object()
+    hlapi.CommunityData = lambda community, mpModel: (community, mpModel)
+    hlapi.ContextData = lambda: None
+    hlapi.ObjectIdentity = lambda oid: oid
+    hlapi.ObjectType = lambda identity: identity
+    hlapi.UdpTransportTarget = lambda address, **kwargs: (address, kwargs)
+    hlapi.getCmd = lambda *args: calls.append(args) or iter([response])
+    monkeypatch.setitem(sys.modules, "pysnmp", package)
+    monkeypatch.setitem(sys.modules, "pysnmp.hlapi", hlapi)
+    return calls
 
 
 def test_parse_linux_and_macos_output():
@@ -90,13 +109,55 @@ def test_classify():
     assert classify(0) == "Online" and classify(10) == "Warning" and classify(100) == "Offline"
 
 
-def test_monitoring_disabled_and_unsupported_method(repo, container, dev):
+def test_snmp_check_returns_latency_and_mib2_metadata(monkeypatch):
+    bindings = [
+        ("1.3.6.1.2.1.1.3.0", 12345),
+        ("1.3.6.1.2.1.1.5.0", "router-a"),
+    ]
+    calls = install_fake_snmp(monkeypatch, (None, 0, 0, bindings))
+    timestamps = iter((1.0, 1.025))
+    monkeypatch.setattr(monitoring_service.time, "perf_counter", lambda: next(timestamps))
+
+    result = _check_snmp("10.0.0.1", "test-community")
+
+    _, community, target, _, *requested_oids = calls[0]
+    assert community == ("test-community", 1)
+    assert target == (("10.0.0.1", 161), {"timeout": 1.5, "retries": 0})
+    assert requested_oids == ["1.3.6.1.2.1.1.3.0", "1.3.6.1.2.1.1.5.0"]
+    assert (result["status"], result["latency_ms"], result["packet_loss"]) == ("Online", 25.0, 0)
+    assert result["check_type"] == "snmp"
+    assert result["metadata"] == {"sys_name": "router-a", "uptime_ticks": 12345}
+
+
+def test_snmp_error_returns_offline_with_full_packet_loss(monkeypatch):
+    install_fake_snmp(monkeypatch, ("timeout", 0, 0, []))
+
+    result = _check_snmp("10.0.0.1")
+
+    assert result["status"] == "Offline"
+    assert result["latency_ms"] is None and result["packet_loss"] == 100
+    assert result["check_type"] == "snmp"
+
+
+def test_monitoring_disabled_snmp_and_unsupported_method(repo, container, dev, monkeypatch):
     svc = container.monitoring
     assert svc.check_device(dev("SW1"))["status"] == "Unmonitored"
     pc = dev("PC1")
     assert svc.check_device({**pc, "monitoring_enabled": False})["status"] == "Unmonitored"
-    r = svc.check_device({**pc, "monitoring_method": "snmp"})
-    assert r["status"] == "Unknown" and "unsupported" in r["error_message"]
+    calls = []
+
+    def fake_snmp(ip_address, community):
+        calls.append((ip_address, community))
+        return {**ping_result("Online", 1.25, 0), "check_type": "snmp"}
+
+    monkeypatch.setattr("app.services.monitoring_service._check_snmp", fake_snmp)
+    container.config.snmp_community = "test-community"
+    result = svc.check_device({**pc, "monitoring_method": " SNMP "})
+    assert result["status"] == "Online" and result["check_type"] == "snmp"
+    assert calls == [(pc["ip_address"], "test-community")]
+
+    unsupported = svc.check_device({**pc, "monitoring_method": "unsupported"})
+    assert unsupported["status"] == "Unknown" and "unsupported" in unsupported["error_message"]
 
 
 def test_results_are_persisted(repo, container, dev):

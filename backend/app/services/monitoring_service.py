@@ -1,4 +1,4 @@
-"""ICMP/TCP monitoring, result classification, persistence, and scheduling."""
+"""ICMP/TCP/SNMP monitoring, result classification, persistence, and scheduling."""
 import logging
 import platform
 import re
@@ -73,6 +73,56 @@ def _check_tcp(ip_address: str, port: int = 22, timeout: float = 1.5):
         return _result("Offline", latency_ms=None, packet_loss=100, check_type="tcp")
 
 
+def _check_snmp(
+    ip_address: str,
+    community: str = "netops360",
+    port: int = 161,
+    timeout: float = 1.5,
+):
+    """Query MIB-2 sysUpTime and sysName over SNMPv2c."""
+    try:
+        from pysnmp.hlapi import (
+            CommunityData, ContextData, ObjectIdentity, ObjectType, SnmpEngine,
+            UdpTransportTarget, getCmd,
+        )
+
+        engine = SnmpEngine()
+        request = getCmd(
+            engine,
+            CommunityData(community, mpModel=1),
+            UdpTransportTarget((str(ip_address), port), timeout=timeout, retries=0),
+            ContextData(),
+            ObjectType(ObjectIdentity("1.3.6.1.2.1.1.3.0")),
+            ObjectType(ObjectIdentity("1.3.6.1.2.1.1.5.0")),
+        )
+        start = time.perf_counter()
+        error_indication, error_status, _, variable_bindings = next(request)
+        end = time.perf_counter()
+        if error_indication or error_status:
+            logger.warning("SNMP request failed for %s", ip_address)
+            return _result(
+                "Offline", packet_loss=100, check_type="snmp",
+                error_message="SNMP request failed",
+            )
+
+        values = {str(oid): value for oid, value in variable_bindings}
+        uptime_ticks = int(values["1.3.6.1.2.1.1.3.0"])
+        sys_name = str(values["1.3.6.1.2.1.1.5.0"])
+        return _result(
+            "Online",
+            latency_ms=round((end - start) * 1000, 2),
+            packet_loss=0,
+            check_type="snmp",
+            metadata={"sys_name": sys_name, "uptime_ticks": uptime_ticks},
+        )
+    except Exception as exc:
+        logger.warning("SNMP request failed for %s (%s)", ip_address, type(exc).__name__)
+        return _result(
+            "Offline", packet_loss=100, check_type="snmp",
+            error_message="SNMP request failed",
+        )
+
+
 def ping_host(ip, count=3, timeout=2, partial_status="Warning", runner=subprocess.run, system=None,
               interval=None):
     """Ping one host without a shell. Never raises; failures become result dicts."""
@@ -126,6 +176,11 @@ class MonitoringService:
             max_workers=1, thread_name_prefix="monitor-persist",
         )
 
+    @staticmethod
+    def _switch_monitoring_method(device):
+        method = str(device.get("monitoring_method") or "").strip().lower()
+        return method if method in ("icmp", "tcp", "snmp") else "tcp"
+
     # ------------------------------------------------------------- one device
     def check_device(self, device):
         """Run the check for one device. Does not persist anything."""
@@ -137,6 +192,8 @@ class MonitoringService:
         if method == "tcp":
             port = device.get("monitor_port") or device.get("port") or 22
             return _check_tcp(device["ip_address"], port)
+        if method == "snmp":
+            return _check_snmp(device["ip_address"], self.config.snmp_community)
         if method == "ping":
             method = "icmp"
         if method not in SUPPORTED_MONITORING_METHODS:
@@ -153,7 +210,8 @@ class MonitoringService:
             "latency_ms": result["latency_ms"], "packet_loss": result["packet_loss"],
             "checked_at": result["checked_at"], "check_type": result["check_type"],
             "packets_sent": result["packets_sent"], "packets_received": result["packets_received"],
-            "error_message": result["error_message"], "metadata": {"ip_address": device["ip_address"]},
+            "error_message": result["error_message"],
+            "metadata": {"ip_address": device["ip_address"], **result.get("metadata", {})},
         })
         update = {
             "current_status": result["status"], "last_latency_ms": result["latency_ms"],
@@ -210,7 +268,7 @@ class MonitoringService:
             ):
                 row.update(
                     monitoring_enabled=True,
-                    monitoring_method="tcp",
+                    monitoring_method=self._switch_monitoring_method(device),
                     monitor_port=22,
                 )
             cached = previous_by_id.get(device["id"])
@@ -286,7 +344,7 @@ class MonitoringService:
                 {
                     **device,
                     "monitoring_enabled": True,
-                    "monitoring_method": "tcp",
+                    "monitoring_method": self._switch_monitoring_method(device),
                     "monitor_port": 22,
                 }
                 if poll_switches and is_switch else device
