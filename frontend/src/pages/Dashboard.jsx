@@ -102,6 +102,17 @@ function Dashboard({ onViewDevice, onNavigate }) {
         ))}
       </section>
 
+      <section className="panel-card topology-quick-link">
+        <div>
+          <span className="eyebrow-text">GNS3 fabric</span>
+          <h3>Interactive Network Topology</h3>
+          <p>Inspect live device status, links, latency, and monitoring protocols across the network.</p>
+        </div>
+        <button type="button" className="primary-button" onClick={() => onNavigate("topology")}>
+          Open Network Topology
+        </button>
+      </section>
+
       <section className="content-row split-row">
         <div className="panel-card large-panel">
           <div className="panel-header-row">

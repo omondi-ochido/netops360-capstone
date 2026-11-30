@@ -111,8 +111,9 @@ def test_classify():
 
 def test_snmp_check_returns_latency_and_mib2_metadata(monkeypatch):
     bindings = [
-        ("1.3.6.1.2.1.1.3.0", 12345),
+        ("1.3.6.1.2.1.1.3.0", 18810000),
         ("1.3.6.1.2.1.1.5.0", "router-a"),
+        ("1.3.6.1.2.1.1.1.0", "NetOps360 test router"),
     ]
     calls = install_fake_snmp(monkeypatch, (None, 0, 0, bindings))
     timestamps = iter((1.0, 1.025))
@@ -123,10 +124,20 @@ def test_snmp_check_returns_latency_and_mib2_metadata(monkeypatch):
     _, community, target, _, *requested_oids = calls[0]
     assert community == ("test-community", 1)
     assert target == (("10.0.0.1", 161), {"timeout": 1.5, "retries": 0})
-    assert requested_oids == ["1.3.6.1.2.1.1.3.0", "1.3.6.1.2.1.1.5.0"]
+    assert requested_oids == [
+        "1.3.6.1.2.1.1.3.0", "1.3.6.1.2.1.1.5.0", "1.3.6.1.2.1.1.1.0",
+    ]
     assert (result["status"], result["latency_ms"], result["packet_loss"]) == ("Online", 25.0, 0)
     assert result["check_type"] == "snmp"
-    assert result["metadata"] == {"sys_name": "router-a", "uptime_ticks": 12345}
+    assert result["metadata"] == {
+        "sys_name": "router-a",
+        "uptime_ticks": 18810000,
+        "snmp_info": {
+            "sys_name": "router-a",
+            "uptime_formatted": "2d 04h 15m",
+            "sys_descr": "NetOps360 test router",
+        },
+    }
 
 
 def test_snmp_error_returns_offline_with_full_packet_loss(monkeypatch):
@@ -158,6 +169,41 @@ def test_monitoring_disabled_snmp_and_unsupported_method(repo, container, dev, m
 
     unsupported = svc.check_device({**pc, "monitoring_method": "unsupported"})
     assert unsupported["status"] == "Unknown" and "unsupported" in unsupported["error_message"]
+
+
+def test_snmp_info_is_exposed_on_device_responses_and_logs(client, repo, container, dev):
+    device = dev("PC1")
+    device = repo.update_device(device["id"], {"monitoring_method": "snmp"})
+    snmp_info = {
+        "sys_name": "router-a",
+        "uptime_formatted": "2d 04h 15m",
+        "sys_descr": "NetOps360 test router",
+    }
+    result = {
+        **ping_result("Online", 2.5, 0.0),
+        "check_type": "snmp",
+        "metadata": {"snmp_info": snmp_info},
+    }
+
+    container.monitoring.record_result(device, result)
+    container.monitoring._cache_snapshot(
+        repo.list_devices(monitoring_enabled=None), [device], [result],
+    )
+
+    snapshot_device = next(
+        row for row in container.monitoring.latest_snapshot()["devices"]
+        if row["id"] == device["id"]
+    )
+    assert snapshot_device["snmp_info"] == snmp_info
+    container.monitoring._latest_snapshot = None
+
+    details = client.get(f"/api/devices/{device['id']}").get_json()["data"]
+    listed = client.get("/api/devices").get_json()["data"]
+    listed_device = next(row for row in listed if row["id"] == device["id"])
+    log = repo.list_monitoring_logs(device_id=device["id"], limit=1)[0]
+    assert details["snmp_info"] == snmp_info
+    assert listed_device["snmp_info"] == snmp_info
+    assert log["metadata"]["snmp_info"] == snmp_info
 
 
 def test_results_are_persisted(repo, container, dev):

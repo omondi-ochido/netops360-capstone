@@ -14,6 +14,30 @@ from app.utils.validators import (
 bp = Blueprint("devices", __name__, url_prefix="/api/devices")
 
 
+def _include_latest_snmp_info(container, device):
+    if device.get("snmp_info"):
+        return device
+    if str(device.get("monitoring_method") or "").strip().lower() != "snmp":
+        return device
+
+    snapshot = container.monitoring.latest_snapshot()
+    if snapshot:
+        live_device = next(
+            (row for row in snapshot["devices"] if row.get("id") == device["id"]),
+            None,
+        )
+        if live_device and live_device.get("snmp_info"):
+            device["snmp_info"] = live_device["snmp_info"]
+            return device
+
+    for log in container.repo.list_monitoring_logs(device_id=device["id"], limit=30):
+        snmp_info = (log.get("metadata") or {}).get("snmp_info")
+        if log.get("check_type") == "snmp" and snmp_info:
+            device["snmp_info"] = snmp_info
+            break
+    return device
+
+
 @bp.get("", strict_slashes=False)
 @require_backup_automation("devices.read")
 def list_devices():
@@ -45,6 +69,7 @@ def list_devices():
         devices = devices[offset:offset + limit]
     else:
         devices = c.devices.list(status=status, limit=limit, offset=offset)
+    devices = [_include_latest_snmp_info(c, device) for device in devices]
     rows = [legacy_view(d) for d in devices]
     return jsonify({"data": rows, "devices": rows,
                     "count": len(devices), "pagination": {"limit": limit, "offset": offset,
@@ -54,7 +79,9 @@ def list_devices():
 @bp.get("/<device_id>")
 @require_permission("devices.read")
 def get_device(device_id):
-    return ok(legacy_view(get_container().devices.get(device_id)))
+    c = get_container()
+    device = _include_latest_snmp_info(c, c.devices.get(device_id))
+    return ok(legacy_view(device))
 
 
 @bp.post("", strict_slashes=False)

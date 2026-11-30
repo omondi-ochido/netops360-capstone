@@ -73,13 +73,22 @@ def _check_tcp(ip_address: str, port: int = 22, timeout: float = 1.5):
         return _result("Offline", latency_ms=None, packet_loss=100, check_type="tcp")
 
 
+def _format_snmp_uptime(uptime_ticks: int) -> str:
+    total_minutes = max(0, int(uptime_ticks)) // 6000
+    days, remaining_minutes = divmod(total_minutes, 24 * 60)
+    hours, minutes = divmod(remaining_minutes, 60)
+    if days:
+        return f"{days}d {hours:02}h {minutes:02}m"
+    return f"{hours}h {minutes:02}m"
+
+
 def _check_snmp(
     ip_address: str,
     community: str = "netops360",
     port: int = 161,
     timeout: float = 1.5,
 ):
-    """Query MIB-2 sysUpTime and sysName over SNMPv2c."""
+    """Query MIB-2 system information over SNMPv2c."""
     try:
         from pysnmp.hlapi import (
             CommunityData, ContextData, ObjectIdentity, ObjectType, SnmpEngine,
@@ -94,6 +103,7 @@ def _check_snmp(
             ContextData(),
             ObjectType(ObjectIdentity("1.3.6.1.2.1.1.3.0")),
             ObjectType(ObjectIdentity("1.3.6.1.2.1.1.5.0")),
+            ObjectType(ObjectIdentity("1.3.6.1.2.1.1.1.0")),
         )
         start = time.perf_counter()
         error_indication, error_status, _, variable_bindings = next(request)
@@ -108,12 +118,22 @@ def _check_snmp(
         values = {str(oid): value for oid, value in variable_bindings}
         uptime_ticks = int(values["1.3.6.1.2.1.1.3.0"])
         sys_name = str(values["1.3.6.1.2.1.1.5.0"])
+        sys_descr = str(values["1.3.6.1.2.1.1.1.0"])
+        snmp_info = {
+            "sys_name": sys_name,
+            "uptime_formatted": _format_snmp_uptime(uptime_ticks),
+            "sys_descr": sys_descr,
+        }
         return _result(
             "Online",
             latency_ms=round((end - start) * 1000, 2),
             packet_loss=0,
             check_type="snmp",
-            metadata={"sys_name": sys_name, "uptime_ticks": uptime_ticks},
+            metadata={
+                "sys_name": sys_name,
+                "uptime_ticks": uptime_ticks,
+                "snmp_info": snmp_info,
+            },
         )
     except Exception as exc:
         logger.warning("SNMP request failed for %s (%s)", ip_address, type(exc).__name__)
@@ -279,6 +299,11 @@ class MonitoringService:
                 for field in ("current_status", "last_latency_ms", "last_packet_loss",
                               "last_checked_at", "last_seen_at"):
                     row[field] = cached.get(field)
+                if (
+                    str(row.get("monitoring_method", "")).strip().lower() == "snmp"
+                    and cached.get("snmp_info")
+                ):
+                    row["snmp_info"] = cached["snmp_info"]
             snapshot_devices.append(row)
 
         rows_by_id = {device["id"]: device for device in snapshot_devices}
@@ -290,6 +315,9 @@ class MonitoringService:
                 "last_packet_loss": result["packet_loss"],
                 "last_checked_at": result["checked_at"],
             })
+            snmp_info = (result.get("metadata") or {}).get("snmp_info")
+            if snmp_info:
+                row["snmp_info"] = snmp_info
             if result["status"] in ("Online", "Warning"):
                 row["last_seen_at"] = result["checked_at"]
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { backupDeviceConfig, fetchDeviceHistory, getDevice, updateDevice } from "../services/deviceService";
 
-function DeviceDetails({ deviceId, device: selectedDevice, onBack }) {
+function DeviceDetails({ deviceId, device: selectedDevice, onBack, backLabel = "Back to inventory" }) {
   const [liveDevice, setLiveDevice] = useState(null);
   const [history, setHistory] = useState([]);
   const [loadError, setLoadError] = useState("");
@@ -38,6 +38,8 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack }) {
   const monitoringProtocol = storedMonitoringProtocol === "snmp"
     ? "snmp"
     : isSwitch || storedMonitoringProtocol === "tcp" ? "tcp" : "icmp";
+  const snmpInfo = device?.snmp_info || device?.snmpInfo || {};
+  const showSnmpTelemetry = monitoringProtocol === "snmp" || Object.keys(snmpInfo).length > 0;
   const chronologicalHistory = [...history].sort(
     (left, right) => new Date(left.checked_at) - new Date(right.checked_at),
   );
@@ -127,7 +129,7 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack }) {
         <section className="panel-card">
           <h2>{loadError ? "Device data unavailable" : "Loading device..."}</h2>
           {loadError && <p role="alert">{loadError}</p>}
-          <button type="button" className="secondary-button" onClick={onBack}>Back to inventory</button>
+          <button type="button" className="secondary-button" onClick={onBack}>{backLabel}</button>
         </section>
       </div>
     );
@@ -141,7 +143,7 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack }) {
           <p>{device.deviceType} • {device.ipAddress} • {device.site} • Persisted backend record</p>
         </div>
         <div className="header-button-group">
-          <button type="button" className="secondary-button" onClick={onBack}>Back to inventory</button>
+          <button type="button" className="secondary-button" onClick={onBack}>{backLabel}</button>
           <button type="button" className="primary-button" disabled title="No device command endpoint is configured">Restart Device</button>
         </div>
       </section>
@@ -221,6 +223,29 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack }) {
         </div>
       </section>
 
+      {showSnmpTelemetry && (
+        <section className="panel-card snmp-telemetry-card">
+          <div className="panel-header-row">
+            <div>
+              <span className="eyebrow-text">SNMP</span>
+              <h3>SNMP System Telemetry</h3>
+            </div>
+            <span className="status-badge neutral">
+              {Number.isFinite(device.latencyMs) ? `${device.latencyMs} ms response` : "Response latency unavailable"}
+            </span>
+          </div>
+          <div className="metric-list">
+            <div><span>SNMP System Name</span><strong>{snmpInfo.sys_name || "N/A"}</strong></div>
+            <div><span>System Uptime</span><strong>{snmpInfo.uptime_formatted || "N/A"}</strong></div>
+            <div><span>SNMP Response Latency</span><strong>{Number.isFinite(device.latencyMs) ? `${device.latencyMs} ms` : "N/A"}</strong></div>
+          </div>
+          <div className="snmp-system-description">
+            <span>System Description</span>
+            <p>{snmpInfo.sys_descr || "N/A"}</p>
+          </div>
+        </section>
+      )}
+
       <section className="details-grid">
         <div className="panel-card">
           <div className="panel-header-row">
@@ -237,40 +262,43 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack }) {
                 <div><span>Minimum</span><strong>{minLatency.toFixed(2)} ms</strong></div>
                 <div><span>Maximum</span><strong>{maxLatency.toFixed(2)} ms</strong></div>
               </div>
-              <svg
-                viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-                role="img"
-                aria-label="Recent response latency trend in milliseconds"
-                style={{ display: "block", width: "100%", height: "auto", marginTop: "1rem" }}
-              >
-                {[0, 0.5, 1].map((fraction) => {
-                  const y = chartPadding.top + plotHeight * fraction;
-                  const value = scaleMax - (scaleMax - scaleMin) * fraction;
-                  return (
-                    <g key={fraction}>
-                      <line x1={chartPadding.left} x2={chartWidth - chartPadding.right} y1={y} y2={y} stroke="#e2e8f0" />
-                      <text x={chartPadding.left - 8} y={y + 4} textAnchor="end" fill="#475569" fontSize="12">
-                        {value.toFixed(1)}
-                      </text>
-                    </g>
-                  );
-                })}
-                {areaPath && <path d={areaPath} fill="#38bdf8" fillOpacity="0.18" />}
-                <path d={linePath} fill="none" stroke="#0284c7" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />
-                {chartPoints.map((point, index) => (
-                  <circle key={`${point.checked_at}-${index}`} cx={point.x} cy={point.y} r="3.5" fill="#0369a1">
-                    <title>{`${new Date(point.checked_at).toLocaleString()}: ${point.latency} ms`}</title>
-                  </circle>
-                ))}
-                <text x={chartPadding.left} y={chartHeight - 5} fill="#475569" fontSize="11">
-                  {new Date(latencySamples[0].checked_at).toLocaleTimeString()}
-                </text>
-                {latencySamples.length > 1 && (
-                  <text x={chartWidth - chartPadding.right} y={chartHeight - 5} textAnchor="end" fill="#475569" fontSize="11">
-                    {new Date(latencySamples[latencySamples.length - 1].checked_at).toLocaleTimeString()}
+              <div className="latency-chart-scroll" tabIndex={0} aria-label="Scrollable response latency chart">
+                <svg
+                  className="latency-chart"
+                  viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+                  role="img"
+                  aria-label="Recent response latency trend in milliseconds"
+                  style={{ display: "block", width: "100%", height: "auto", marginTop: "1rem" }}
+                >
+                  {[0, 0.5, 1].map((fraction) => {
+                    const y = chartPadding.top + plotHeight * fraction;
+                    const value = scaleMax - (scaleMax - scaleMin) * fraction;
+                    return (
+                      <g key={fraction}>
+                        <line x1={chartPadding.left} x2={chartWidth - chartPadding.right} y1={y} y2={y} stroke="#e2e8f0" />
+                        <text x={chartPadding.left - 8} y={y + 4} textAnchor="end" fill="#475569" fontSize="12">
+                          {value.toFixed(1)}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  {areaPath && <path d={areaPath} fill="#38bdf8" fillOpacity="0.18" />}
+                  <path d={linePath} fill="none" stroke="#0284c7" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />
+                  {chartPoints.map((point, index) => (
+                    <circle key={`${point.checked_at}-${index}`} cx={point.x} cy={point.y} r="3.5" fill="#0369a1">
+                      <title>{`${new Date(point.checked_at).toLocaleString()}: ${point.latency} ms`}</title>
+                    </circle>
+                  ))}
+                  <text x={chartPadding.left} y={chartHeight - 5} fill="#475569" fontSize="11">
+                    {new Date(latencySamples[0].checked_at).toLocaleTimeString()}
                   </text>
-                )}
-              </svg>
+                  {latencySamples.length > 1 && (
+                    <text x={chartWidth - chartPadding.right} y={chartHeight - 5} textAnchor="end" fill="#475569" fontSize="11">
+                      {new Date(latencySamples[latencySamples.length - 1].checked_at).toLocaleTimeString()}
+                    </text>
+                  )}
+                </svg>
+              </div>
             </>
           ) : <p>No latency measurements are available in recent monitoring history.</p>}
         </div>
@@ -354,11 +382,11 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack }) {
                 Copy Config
               </button>
             </div>
-            <pre>{backup.configuration}</pre>
+            <pre className="responsive-config">{backup.configuration}</pre>
             {deviceType !== "switch" && backup.interfaces && (
               <>
                 <h4>Interface status</h4>
-                <pre>{backup.interfaces}</pre>
+                <pre className="responsive-config">{backup.interfaces}</pre>
               </>
             )}
             {copyStatus && <p role="status">{copyStatus}</p>}

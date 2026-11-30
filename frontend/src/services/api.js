@@ -1,7 +1,26 @@
 import { getSupabaseClient } from "./supabaseClient.js";
 
 const VITE_ENV = import.meta.env || {};
-const API_BASE_URL = (VITE_ENV.VITE_API_BASE_URL || "http://localhost:5050").replace(/\/+$/, "");
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+
+function resolveApiBaseUrl() {
+  const configuredUrl = VITE_ENV.VITE_API_BASE_URL || "http://localhost:5050";
+  if (typeof window === "undefined") return configuredUrl.replace(/\/+$/, "");
+
+  const browserHostname = window.location.hostname.toLowerCase();
+  const configuredLocalHost = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/i
+    .test(configuredUrl);
+  if (configuredLocalHost && !LOCAL_HOSTS.has(browserHostname)) {
+    const urlHostname = browserHostname.includes(":") && !browserHostname.startsWith("[")
+      ? `[${browserHostname}]`
+      : browserHostname;
+    return `http://${urlHostname}:5050`;
+  }
+
+  return configuredUrl.replace(/\/+$/, "");
+}
+
+const API_BASE_URL = resolveApiBaseUrl();
 
 function apiError(payload, status) {
   const error = new Error(payload.error?.message || payload.error || `Request failed (${status})`);
