@@ -224,7 +224,18 @@ class InMemoryRepository:
         return [row["role"]["name"] for row in self.list_user_role_rows(user_id)]
 
     @guarded
-    def get_user_permissions(self, user_id):
+    def get_user_permissions(self, user_id, role_ids=None):
+        if role_ids is not None:
+            keys = set()
+            for role_id in role_ids:
+                role = self.roles.get(str(role_id))
+                if not role:
+                    continue
+                perms = ROLE_PERMISSIONS[role["name"]]
+                if perms == "*":
+                    return list(PERMISSION_KEYS)
+                keys.update(perms)
+            return sorted(keys)
         keys = set()
         for name in self.get_user_roles(user_id):
             if ROLE_PERMISSIONS[name] == "*":

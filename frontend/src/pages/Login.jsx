@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import NetOps360Logo from "../components/common/NetOps360Logo";
 import { useAuth } from "../context/AuthContext";
 import { signInWithProvider } from "../services/authService.js";
@@ -7,13 +7,26 @@ import { oauthProviderEnabled } from "../services/supabaseClient.js";
 
 export default function Login() {
   const { login, error, loading } = useAuth();
+  const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [formError, setFormError] = useState("");
   const [providerLoading, setProviderLoading] = useState("");
   async function submit(event) {
     event.preventDefault(); setFormError("");
-    try { await login(email, password); } catch (err) { setFormError(err.message || "Unable to sign in."); }
+    try {
+      const result = await login(email, password);
+      if (result?.onboarding_required) navigate("/company-onboarding", { replace: true });
+      else if (result?.mfa_required) navigate("/security", { replace: true });
+      else navigate("/", { replace: true });
+    } catch (err) {
+      const message = typeof err === "string"
+        ? err.trim()
+        : typeof err?.message === "string"
+          ? err.message.trim()
+          : "";
+      setFormError(message || "Unable to sign in.");
+    }
   }
   async function socialSignIn(provider, label) {
     setFormError(""); setProviderLoading(provider);

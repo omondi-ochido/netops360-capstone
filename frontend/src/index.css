@@ -3240,3 +3240,97 @@ textarea {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+.dashboard-page .kpi-card,
+.dashboard-page .panel-card,
+.topology-page > .panel-card,
+.topology-page .topology-node,
+.device-details-page .panel-card {
+  padding: 20px;
+  border: 1px solid #e2e8f0;
+  transition: box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.dashboard-page .kpi-card:hover,
+.dashboard-page .panel-card:hover,
+.topology-page > .panel-card:hover,
+.device-details-page .panel-card:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 4px 6px -1px rgba(15, 23, 42, 0.1), 0 2px 4px -2px rgba(15, 23, 42, 0.1);
+}
+
+.topology-page .topology-node:hover {
+  border-color: #93c5fd;
+  box-shadow: 0 4px 6px -1px rgba(15, 23, 42, 0.1), 0 2px 4px -2px rgba(15, 23, 42, 0.1);
+}
+
+.topology-node-heading,
+.topology-node-meta,
+.topology-node-footer {
+  min-width: 0;
+}
+
+.topology-type-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topology-protocol,
+.topology-status-text,
+.topology-latency,
+.device-protocol-badge,
+.numeric-metric,
+.latency-value,
+.latency-summary {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.topology-latency {
+  flex: 0 0 auto;
+}
+
+.topology-node-footer .status-tag {
+  padding: 3px 7px;
+  font-size: 0.6rem;
+}
+
+.latency-value {
+  font-size: clamp(1.45rem, 3vw, 2rem);
+}
+
+.dashboard-page .table-scroll {
+  border-color: #e2e8f0;
+}
+
+@media (min-width: 640px) {
+  .dashboard-page .kpi-card,
+  .dashboard-page .panel-card,
+  .topology-page > .panel-card,
+  .topology-page .topology-node,
+  .device-details-page .panel-card {
+    padding: 24px;
+  }
+}
+
+@media (max-width: 639px) {
+  .dashboard-page .alert-list li {
+    flex-wrap: wrap;
+  }
+
+  .dashboard-page .latency-summary {
+    flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-page .kpi-card,
+  .dashboard-page .panel-card,
+  .topology-page > .panel-card,
+  .topology-page .topology-node,
+  .device-details-page .panel-card {
+    transition: none;
+  }
+}

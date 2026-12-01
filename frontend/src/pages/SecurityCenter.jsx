@@ -14,16 +14,49 @@ function tokenAssuranceLevel(accessToken) {
   }
 }
 
-async function refreshAal2Session(client) {
-  const { error: refreshError } = await client.auth.refreshSession();
-  if (refreshError) throw refreshError;
-
-  const { data: { session: activeSession }, error: sessionError } = await client.auth.getSession();
-  if (sessionError) throw sessionError;
-  if (!activeSession || tokenAssuranceLevel(activeSession.access_token) !== "aal2") {
+async function persistAal2Session(client, candidate) {
+  if (
+    !candidate?.access_token
+    || !candidate?.refresh_token
+    || tokenAssuranceLevel(candidate.access_token) !== "aal2"
+  ) {
     throw new Error("Authenticator verification succeeded, but Supabase did not issue an AAL2 session. Please retry.");
   }
-  return activeSession;
+
+  const { data, error } = await client.auth.setSession({
+    access_token: candidate.access_token,
+    refresh_token: candidate.refresh_token,
+  });
+  if (error) throw error;
+  const persistedSession = data?.session;
+  if (
+    !persistedSession?.access_token
+    || !persistedSession?.refresh_token
+    || tokenAssuranceLevel(persistedSession.access_token) !== "aal2"
+  ) {
+    throw new Error("Supabase did not persist the verified AAL2 session. Please retry.");
+  }
+  return persistedSession;
+}
+
+async function refreshAal2Session(client, verifiedData = null) {
+  const directSession = verifiedData?.session || verifiedData;
+  if (directSession?.access_token && tokenAssuranceLevel(directSession.access_token) === "aal2") {
+    return persistAal2Session(client, directSession);
+  }
+
+  const { data: refreshed, error: refreshError } = await client.auth.refreshSession();
+  if (refreshError) throw refreshError;
+
+  let activeSession = refreshed?.session;
+  if (!activeSession || tokenAssuranceLevel(activeSession.access_token) !== "aal2") {
+    const { data: { session: fetchedSession }, error: sessionError } = await client.auth.getSession();
+    if (sessionError) throw sessionError;
+    if (tokenAssuranceLevel(fetchedSession?.access_token || "") === "aal2") {
+      activeSession = fetchedSession;
+    }
+  }
+  return persistAal2Session(client, activeSession);
 }
 
 export default function SecurityCenter({ embedded = false }) {
@@ -88,30 +121,34 @@ export default function SecurityCenter({ embedded = false }) {
     const wasMfaRequired = mfaRequired;
     try {
       const client = getSupabaseClient();
+      let verifiedData = null;
       if (pending) {
         const { data: challenge, error: challengeError } = await client.auth.mfa.challenge({ factorId: pending.id });
         if (challengeError) throw challengeError;
-        const { error: verifyError } = await client.auth.mfa.verify({ factorId: pending.id, challengeId: challenge.id, code });
+        const { data: verifyData, error: verifyError } = await client.auth.mfa.verify({ factorId: pending.id, challengeId: challenge.id, code });
         if (verifyError) throw verifyError;
+        verifiedData = verifyData;
       } else {
         const factor = factors.find((item) => item.status === "verified" && item.factor_type === "totp");
         if (!factor) throw new Error("No verified authenticator is available. Enroll one first.");
-        const { error: verifyError } = await client.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
+        const { data: verifyData, error: verifyError } = await client.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
         if (verifyError) throw verifyError;
+        verifiedData = verifyData;
       }
 
-      await refreshAal2Session(client);
+      const aal2Session = await refreshAal2Session(client, verifiedData);
       if (pending) {
         await apiRequest("/api/auth/security-events", {
           method: "POST",
+          accessToken: aal2Session.access_token,
           body: JSON.stringify({ event: "mfa_enrolled" }),
         }).catch(() => {});
         setFactors((current) => current.map((factor) =>
           factor.id === pending.id ? { ...factor, status: "verified" } : factor));
       }
       setPending(null); setCode("");
-      const refreshedIdentity = await refreshIdentity();
-      if (wasMfaRequired && refreshedIdentity?.mfa_required === false) {
+      const refreshedIdentity = await refreshIdentity(aal2Session);
+      if (refreshedIdentity?.mfa_required === false && (wasMfaRequired || !embedded)) {
         navigate("/", { replace: true });
         return;
       }
@@ -146,7 +183,7 @@ export default function SecurityCenter({ embedded = false }) {
     setBusy(true); setError(""); setNotice("");
     try {
       await apiRequest("/api/auth/sessions/revoke-all", { method: "POST" });
-      await getSupabaseClient().auth.signOut({ scope: "local" });
+      await logout({ revoke: false });
       navigate("/login", { replace: true, state: { passwordChanged: false } });
     } catch (e) { setError(e.message || "Could not revoke sessions. Verify MFA again and retry."); }
     finally { setBusy(false); }

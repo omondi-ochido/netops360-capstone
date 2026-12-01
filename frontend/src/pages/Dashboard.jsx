@@ -96,7 +96,7 @@ function Dashboard({ onViewDevice, onNavigate }) {
         {kpis.map((item) => (
           <article key={item.label} className="kpi-card">
             <span className="kpi-label">{item.label}</span>
-            <strong>{item.value}</strong>
+            <strong className={item.label === "Avg Latency" ? "latency-value" : undefined}>{item.value}</strong>
             <small>{item.delta}</small>
           </article>
         ))}
@@ -189,8 +189,8 @@ function Dashboard({ onViewDevice, onNavigate }) {
                   <td>
                     <span className={`status-tag ${device.status.toLowerCase()}`}>{device.status}</span>
                   </td>
-                  <td>{Number.isFinite(device.latencyMs) ? `${device.latencyMs} ms` : "N/A"}</td>
-                  <td>{Number.isFinite(device.packetLoss) ? `${device.packetLoss}%` : "N/A"}</td>
+                  <td className="numeric-metric">{Number.isFinite(device.latencyMs) ? `${device.latencyMs} ms` : "N/A"}</td>
+                  <td className="numeric-metric">{Number.isFinite(device.packetLoss) ? `${device.packetLoss}%` : "N/A"}</td>
                   <td>
                     <button type="button" className="secondary-button small-button" onClick={() => onViewDevice(device)}>
                       View details
@@ -224,7 +224,7 @@ function Dashboard({ onViewDevice, onNavigate }) {
                     {deviceName(event.device_id)} • {event.checked_at ? new Date(event.checked_at).toLocaleString() : ""}
                   </strong>
                 </div>
-                <span>{event.latency_ms == null ? "N/A" : `${event.latency_ms} ms`} • {event.packet_loss == null ? "N/A" : `${event.packet_loss}% loss`}</span>
+                <span className="latency-summary">{event.latency_ms == null ? "N/A" : `${event.latency_ms} ms`} • {event.packet_loss == null ? "N/A" : `${event.packet_loss}% loss`}</span>
               </li>
             ))}
           </ul>

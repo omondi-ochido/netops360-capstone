@@ -13,6 +13,7 @@ from app.utils.exceptions import AuthError, DatabaseError, ForbiddenError, Servi
 from app.utils.timeutil import parse_ts
 
 logger = logging.getLogger(__name__)
+MFA_ENFORCEMENT_ENABLED = False
 _jwks_clients = {}
 _jwks_lock = Lock()
 _TEST_USER_ID = "00000000-0000-4000-8000-000000000001"
@@ -123,6 +124,8 @@ def _authenticate():
         g.auth_identity = identity
         g.auth_profile = {"id": _TEST_USER_ID, "account_status": "active", "full_name": "Test Admin"}
         g.auth_token = "test-token"
+        g.auth_role_names = ["super_admin"]
+        g.auth_role_ids = None
         g.auth_roles = {"super_admin"}
         g.auth_requires_mfa = False
         return identity
@@ -151,9 +154,24 @@ def _authenticate():
     g.auth_identity = identity
     g.auth_profile = profile
     g.auth_token = token
-    roles = set(container.repo.get_user_roles(identity["sub"])) if profile else set()
+    if profile:
+        if hasattr(container.repo, "list_user_role_rows"):
+            role_rows = container.repo.list_user_role_rows(identity["sub"])
+            role_names = [row["role"]["name"] for row in role_rows if row.get("role")]
+            role_ids = [row["role_id"] for row in role_rows if row.get("role_id")]
+        else:
+            role_names = list(container.repo.get_user_roles(identity["sub"]))
+            role_ids = None
+    else:
+        role_names = []
+        role_ids = []
+    roles = set(role_names)
+    g.auth_role_names = role_names
+    g.auth_role_ids = role_ids
     g.auth_roles = roles
-    g.auth_requires_mfa = bool(roles.intersection({"super_admin", "company_admin", "admin"}))
+    g.auth_requires_mfa = MFA_ENFORCEMENT_ENABLED and bool(
+        roles.intersection({"super_admin", "company_admin", "admin"})
+    )
     return identity
 
 
@@ -180,10 +198,12 @@ def require_permission(*permission_keys):
                 raise ForbiddenError("Accept your company invitation before using this account.",
                                      code="invitation_pending")
             if not (container.config.testing and container.config.auth_test_bypass):
-                permissions = set(container.repo.get_user_permissions(identity["sub"]))
+                permissions = set(container.repo.get_user_permissions(
+                    identity["sub"], role_ids=getattr(g, "auth_role_ids", None),
+                ))
                 if not set(permission_keys).issubset(permissions):
                     raise ForbiddenError()
-                if g.auth_requires_mfa and identity.get("aal", "aal1") != "aal2":
+                if MFA_ENFORCEMENT_ENABLED and g.auth_requires_mfa and identity.get("aal", "aal1") != "aal2":
                     raise ForbiddenError("Verify your authenticator app before continuing.", code="mfa_required")
                 if ("system.manage" not in permissions and not g.auth_profile.get("company_id")
                         and set(permission_keys) != {"system.manage"}):
@@ -213,10 +233,12 @@ def require_backup_automation(permission_key):
             identity = _authenticate()
             container = current_app.extensions["netops"]
             if not (container.config.testing and container.config.auth_test_bypass):
-                permissions = set(container.repo.get_user_permissions(identity["sub"]))
+                permissions = set(container.repo.get_user_permissions(
+                    identity["sub"], role_ids=getattr(g, "auth_role_ids", None),
+                ))
                 if permission_key not in permissions:
                     raise ForbiddenError()
-                if g.auth_requires_mfa and identity.get("aal", "aal1") != "aal2":
+                if MFA_ENFORCEMENT_ENABLED and g.auth_requires_mfa and identity.get("aal", "aal1") != "aal2":
                     raise ForbiddenError("Verify your authenticator app before continuing.", code="mfa_required")
                 profile = getattr(g, "auth_profile", None)
                 if profile and "system.manage" not in permissions and not profile.get("company_id"):
@@ -239,7 +261,7 @@ def require_recent_mfa(fn):
         container = current_app.extensions["netops"]
         if container.config.testing and container.config.auth_test_bypass:
             return fn(*args, **kwargs)
-        if g.auth_requires_mfa:
+        if MFA_ENFORCEMENT_ENABLED and g.auth_requires_mfa:
             if identity.get("aal", "aal1") != "aal2":
                 raise ForbiddenError("Verify your authenticator app before continuing.", code="mfa_required")
             methods = identity.get("amr")

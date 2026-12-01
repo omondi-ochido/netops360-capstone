@@ -125,7 +125,7 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack, backLabel = "
 
   if (!device) {
     return (
-      <div className="page-stack">
+      <div className="page-stack device-details-page">
         <section className="panel-card">
           <h2>{loadError ? "Device data unavailable" : "Loading device..."}</h2>
           {loadError && <p role="alert">{loadError}</p>}
@@ -136,7 +136,7 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack, backLabel = "
   }
 
   return (
-    <div className="page-stack">
+    <div className="page-stack device-details-page">
       <section className="page-header-row">
         <div>
           <h2>{device.hostname}</h2>
@@ -178,7 +178,7 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack, backLabel = "
                 <option value="tcp">TCP</option>
                 <option value="snmp">SNMP</option>
               </select>
-              <strong><span className="status-badge neutral">{monitoringProtocol.toUpperCase()}</span></strong>
+              <strong><span className="status-badge neutral device-protocol-badge">{monitoringProtocol.toUpperCase()}</span></strong>
               {protocolError && <p role="alert">{protocolError}</p>}
             </div>
             <div>
@@ -205,11 +205,11 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack, backLabel = "
           <div className="metric-list">
             <div>
               <span>Latency</span>
-              <strong>{Number.isFinite(device.latencyMs) ? `${device.latencyMs} ms` : "N/A"}</strong>
+              <strong className="numeric-metric">{Number.isFinite(device.latencyMs) ? `${device.latencyMs} ms` : "N/A"}</strong>
             </div>
             <div>
               <span>Packet loss</span>
-              <strong>{Number.isFinite(device.packetLoss) ? `${device.packetLoss}%` : "N/A"}</strong>
+              <strong className="numeric-metric">{Number.isFinite(device.packetLoss) ? `${device.packetLoss}%` : "N/A"}</strong>
             </div>
             <div>
               <span>Status</span>
@@ -230,7 +230,7 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack, backLabel = "
               <span className="eyebrow-text">SNMP</span>
               <h3>SNMP System Telemetry</h3>
             </div>
-            <span className="status-badge neutral">
+            <span className="status-badge neutral numeric-metric">
               {Number.isFinite(device.latencyMs) ? `${device.latencyMs} ms response` : "Response latency unavailable"}
             </span>
           </div>
@@ -258,9 +258,9 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack, backLabel = "
           {latencySamples.length ? (
             <>
               <div className="metric-list">
-                <div><span>Average</span><strong>{averageLatency.toFixed(2)} ms</strong></div>
-                <div><span>Minimum</span><strong>{minLatency.toFixed(2)} ms</strong></div>
-                <div><span>Maximum</span><strong>{maxLatency.toFixed(2)} ms</strong></div>
+                <div><span>Average</span><strong className="numeric-metric">{averageLatency.toFixed(2)} ms</strong></div>
+                <div><span>Minimum</span><strong className="numeric-metric">{minLatency.toFixed(2)} ms</strong></div>
+                <div><span>Maximum</span><strong className="numeric-metric">{maxLatency.toFixed(2)} ms</strong></div>
               </div>
               <div className="latency-chart-scroll" tabIndex={0} aria-label="Scrollable response latency chart">
                 <svg
@@ -345,7 +345,7 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack, backLabel = "
         </div>
       </section>
 
-      <section className="panel-card"><h3>Monitoring history</h3>{history.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Checked</th><th>Status</th><th>Latency</th><th>Packet loss</th><th>Check type</th></tr></thead><tbody>{history.map((row) => <tr key={row.id}><td>{new Date(row.checked_at).toLocaleString()}</td><td>{row.status}</td><td>{row.latency_ms == null ? "N/A" : `${row.latency_ms} ms`}</td><td>{row.packet_loss == null ? "N/A" : `${row.packet_loss}%`}</td><td>{row.check_type}</td></tr>)}</tbody></table></div> : <p>No persisted monitoring checks yet.</p>}</section>
+      <section className="panel-card"><h3>Monitoring history</h3>{history.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Checked</th><th>Status</th><th>Latency</th><th>Packet loss</th><th>Check type</th></tr></thead><tbody>{history.map((row) => <tr key={row.id}><td>{new Date(row.checked_at).toLocaleString()}</td><td><span className={`status-tag ${String(row.status).toLowerCase()}`}>{row.status}</span></td><td className="numeric-metric">{row.latency_ms == null ? "N/A" : `${row.latency_ms} ms`}</td><td className="numeric-metric">{row.packet_loss == null ? "N/A" : `${row.packet_loss}%`}</td><td>{row.check_type}</td></tr>)}</tbody></table></div> : <p>No persisted monitoring checks yet.</p>}</section>
 
       <section className="panel-card">
         <div className="panel-header-row">

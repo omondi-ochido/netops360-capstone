@@ -22,7 +22,6 @@ except ImportError:  # pragma: no cover
         pass
 
 logger = logging.getLogger(__name__)
-_EXECUTE_LOCK = threading.Lock()
 _RULE_CACHE_UNSET = object()
 
 BACKUP_META_COLUMNS = (
@@ -70,8 +69,7 @@ def _execute(builder):
         builder = builder.apply_tenant_filter()
     for attempt in range(2):
         try:
-            with _EXECUTE_LOCK:
-                return builder.execute()
+            return builder.execute()
         except (httpx.RemoteProtocolError, httpx.ReadError) as exc:
             if attempt == 0:
                 logger.warning("Transient Supabase transport error (%s); retrying once",
@@ -108,9 +106,16 @@ def _rpc_row(response):
 
 
 class SupabaseRepository:
-    def __init__(self, client):
-        self.client = client
+    def __init__(self, client, client_factory=None):
+        self._initial_client = client
+        self._client_factory = client_factory
         self._rule_cache = threading.local()
+
+    @property
+    def client(self):
+        if self._client_factory is not None:
+            return self._client_factory()
+        return self._initial_client
 
     @contextmanager
     def cache_enabled_rules(self):
@@ -220,9 +225,10 @@ class SupabaseRepository:
     def get_user_roles(self, user_id):
         return [row["role"]["name"] for row in self.list_user_role_rows(user_id) if row.get("role")]
 
-    def get_user_permissions(self, user_id):
-        roles = _execute(self._t("user_roles").select("role_id").eq("user_id", str(user_id))).data
-        role_ids = [row["role_id"] for row in roles]
+    def get_user_permissions(self, user_id, role_ids=None):
+        if role_ids is None:
+            roles = _execute(self._t("user_roles").select("role_id").eq("user_id", str(user_id))).data
+            role_ids = [row["role_id"] for row in roles]
         if not role_ids:
             return []
         rows = _execute(self._t("role_permissions").select(

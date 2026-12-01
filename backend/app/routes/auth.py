@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from flask import Blueprint, g, request
 
 from app.extensions import get_container
-from app.utils.auth import require_auth, require_recent_mfa
+from app.utils.auth import MFA_ENFORCEMENT_ENABLED, require_auth, require_recent_mfa
 from app.utils.rate_limit import auth_rate_limit
 from app.utils.responses import ok
 from app.utils.timeutil import now_iso
@@ -29,16 +29,20 @@ def me():
                      "full_name": suggested_name if isinstance(suggested_name, str) else "",
                      "company_name": None, "company_id": None},
             "roles": [], "permissions": [], "onboarding_required": True,
+            "mfa_required": False,
         })
-    profile = c.repo.update_profile(g.auth_identity["sub"], {"last_login_at": now_iso()})
-    roles = c.repo.get_user_roles(g.auth_identity["sub"])
+    roles = list(getattr(g, "auth_role_names", sorted(getattr(g, "auth_roles", set()))))
+    role_ids = getattr(g, "auth_role_ids", None)
     user = c.users._safe_profile(profile)
     return ok({"user": user, "onboarding_required": False,
                "invitation_required": profile.get("account_status") == "pending",
-               "mfa_required": bool(set(roles).intersection({"super_admin", "company_admin", "admin"})
-                                    and g.auth_identity.get("aal", "aal1") != "aal2"),
+               "mfa_required": bool(
+                   MFA_ENFORCEMENT_ENABLED
+                   and set(roles).intersection({"super_admin", "company_admin", "admin"})
+                   and g.auth_identity.get("aal", "aal1") != "aal2"
+               ),
                "roles": roles,
-               "permissions": c.repo.get_user_permissions(g.auth_identity["sub"])})
+               "permissions": c.repo.get_user_permissions(g.auth_identity["sub"], role_ids=role_ids)})
 
 
 @require_auth
@@ -123,10 +127,13 @@ def security_event():
         from app.utils.exceptions import ValidationError
         raise ValidationError("Unsupported authentication security event.")
     identity = g.auth_identity
-    if event in {"mfa_enrolled", "mfa_removed"} and identity.get("aal", "aal1") != "aal2":
+    if (MFA_ENFORCEMENT_ENABLED and event in {"mfa_enrolled", "mfa_removed"}
+            and identity.get("aal", "aal1") != "aal2"):
         from app.utils.exceptions import ForbiddenError
         raise ForbiddenError("Authenticator changes must be verified with MFA.", code="mfa_required")
     if event == "login_succeeded":
+        if g.auth_profile is not None:
+            get_container().repo.update_profile(identity["sub"], {"last_login_at": now_iso()})
         # A duplicate event for one session is harmless and is constrained by
         # a unique database index in the MFA/session migration.
         get_container().audit.record(event, "session", row={"id": identity["session_id"]})

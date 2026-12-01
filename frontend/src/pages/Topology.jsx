@@ -135,11 +135,11 @@ function TopologyNode({ node, onViewDevice, positioned = false }) {
       <span className="topology-node-ip">{node.ipAddress || device?.ipAddress}</span>
       <div className="topology-node-meta">
         <span className="topology-type-label">{node.kind || device?.deviceType || "Device"}</span>
-        <span className="status-badge neutral">{protocol && protocol !== "NONE" ? protocol : "—"}</span>
+        <span className="status-badge neutral topology-protocol">{protocol && protocol !== "NONE" ? protocol : "—"}</span>
       </div>
       <div className="topology-node-footer">
-        <span className={`topology-status-text ${status.tone}`}>{status.status}</span>
-        <span>{latency}</span>
+        <span className={`status-tag topology-status-text ${status.tone}`}>{status.status}</span>
+        <span className="topology-latency">{latency}</span>
       </div>
     </Card>
   );

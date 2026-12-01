@@ -15,7 +15,7 @@ export function getSupabaseClient() {
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
-      storage: typeof window === "undefined" ? undefined : window.sessionStorage,
+      storage: typeof window === "undefined" ? undefined : window.localStorage,
     },
   });
   return client;

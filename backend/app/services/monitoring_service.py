@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 _STATS_RE = re.compile(r"(\d+)\s+packets transmitted,\s+(\d+)\s+(?:packets\s+)?received", re.I)
 _RTT_RE = re.compile(r"(?:rtt|round-trip)[^=]*=\s*[\d.]+/([\d.]+)/", re.I)
+_INTERPRETER_SHUTDOWN_ERROR = "cannot schedule new futures after interpreter shutdown"
+_MIN_BACKGROUND_CYCLE_INTERVAL_SECONDS = 10
 
 
 def parse_ping_output(output):
@@ -188,6 +190,7 @@ class MonitoringService:
         self.config = config
         self.evaluator = evaluator  # callable(device, result) -> any; set by the container
         self._ping = ping
+        self._stop_event = threading.Event()
         self._cycle_lock = threading.Lock()
         self._last_full_run = None
         self._snapshot_lock = threading.Lock()
@@ -260,8 +263,7 @@ class MonitoringService:
         last = device.get("last_checked_at")
         if not last:
             return True
-        configured_interval = device.get("monitor_interval_seconds") or 5
-        interval = min(configured_interval, 5)
+        interval = device.get("monitor_interval_seconds") or 15
         return (now - parse_ts(last)).total_seconds() >= interval * 0.9
 
     def latest_snapshot(self, max_age_seconds=None):
@@ -329,11 +331,13 @@ class MonitoringService:
 
     def _persist_batch(self, checked_devices, results):
         def persist_results():
-            for device, result in zip(checked_devices, results):
+            for index, (device, result) in enumerate(zip(checked_devices, results)):
                 try:
                     self._process(device, result)
                 except Exception:
                     logger.exception("Could not persist result for %s", device.get("hostname"))
+                if index + 1 < len(checked_devices):
+                    time.sleep(0.05)
 
         cache_enabled_rules = getattr(self.repo, "cache_enabled_rules", None)
         if self.evaluator is not None and callable(cache_enabled_rules):
@@ -347,6 +351,8 @@ class MonitoringService:
 
     def run_cycle(self, only_due=True, persist_async=False, use_snapshot=False, refresh=False):
         """Check devices in parallel and optionally persist results off-thread."""
+        if self._stop_event.is_set():
+            return []
         if refresh:
             snapshot = self.latest_snapshot(max_age_seconds=2)
             if snapshot is not None:
@@ -390,12 +396,22 @@ class MonitoringService:
                 logger.exception("Check crashed for %s", device.get("hostname"))
                 return _result("Unknown", error_message="check failed unexpectedly")
 
-        with ThreadPoolExecutor(max_workers=12, thread_name_prefix="ping") as pool:
-            results = list(pool.map(probe, devices))
+        try:
+            with ThreadPoolExecutor(max_workers=12, thread_name_prefix="ping") as pool:
+                results = list(pool.map(probe, devices))
+        except RuntimeError as error:
+            if self._stop_event.is_set() or _INTERPRETER_SHUTDOWN_ERROR in str(error):
+                return []
+            raise
 
         self._cache_snapshot(inventory, devices, results)
         if persist_async:
-            self._persistence_executor.submit(self._persist_batch, devices, results)
+            try:
+                self._persistence_executor.submit(self._persist_batch, devices, results)
+            except RuntimeError as error:
+                if self._stop_event.is_set() or _INTERPRETER_SHUTDOWN_ERROR in str(error):
+                    return []
+                raise
             return [
                 {"device_id": device["id"], "hostname": device["hostname"],
                  "status": result["status"], "latency_ms": result["latency_ms"],
@@ -458,9 +474,13 @@ class MonitorRunner:
         self.config = config
         self.automation = automation
         self.backups = backups
-        self._stop = threading.Event()
+        self._stop_event = monitoring._stop_event
         self._thread = None
         self._last_scheduled_backup = None
+        self._cycle_interval_seconds = max(
+            config.monitoring_interval_seconds,
+            _MIN_BACKGROUND_CYCLE_INTERVAL_SECONDS,
+        )
 
     @property
     def running(self):
@@ -469,23 +489,29 @@ class MonitorRunner:
     def start(self):
         if self.running:  # idempotent: never two loops in one process
             return False
-        self._stop.clear()
+        self._stop_event.clear()
         self._thread = threading.Thread(target=self._loop, name="netops-monitor", daemon=True)
         self._thread.start()
         logger.info("Monitoring loop started (tick=%ss)",
-                    min(self.config.monitoring_interval_seconds, 5))
+                    self._cycle_interval_seconds)
         return True
 
     def stop(self, timeout=5):
-        self._stop.set()
+        self._stop_event.set()
         if self._thread:
             self._thread.join(timeout)
 
     def tick(self, skip_monitoring=False):
         """One loop iteration; each part is isolated so one failure never stops the rest."""
+        if self._stop_event.is_set():
+            return
         if not skip_monitoring:
             try:
                 self.monitoring.run_cycle(only_due=True, persist_async=True)
+            except RuntimeError as error:
+                if self._stop_event.is_set() or _INTERPRETER_SHUTDOWN_ERROR in str(error):
+                    return
+                logger.exception("Monitoring cycle failed")
             except Exception:
                 logger.exception("Monitoring cycle failed")
         if self.automation is not None:
@@ -516,7 +542,7 @@ class MonitorRunner:
         except Exception:
             logger.exception("Initial monitoring cycle failed")
         self.tick(skip_monitoring=initial_cycle_succeeded)
-        while not self._stop.is_set():
-            self._stop.wait(min(self.config.monitoring_interval_seconds, 5))
-            if not self._stop.is_set():
+        while not self._stop_event.is_set():
+            self._stop_event.wait(self._cycle_interval_seconds)
+            if not self._stop_event.is_set():
                 self.tick()

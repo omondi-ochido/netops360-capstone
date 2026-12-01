@@ -34,7 +34,7 @@ function ProtectedApp() {
     try { await logout(); } catch { /* leave the blocked company session and return to login */ }
     navigate("/login", { replace: true });
   };
-  if (loading) return <div className="login-page" role="status">Loading your account…</div>;
+  if (loading && !user) return <div className="login-page" role="status">Loading your account…</div>;
   if (!user) return <Navigate to="/login" replace />;
   if (onboardingRequired) return <Navigate to="/company-onboarding" replace />;
   if (invitationRequired) return <Navigate to="/accept-invite" replace />;
@@ -80,17 +80,18 @@ function ProtectedApp() {
 }
 
 function AppRoutes() {
-  const { user, loading, onboardingRequired } = useAuth();
+  const { user, loading, onboardingRequired, mfaRequired } = useAuth();
+  const authenticatedHome = onboardingRequired ? "/company-onboarding" : mfaRequired ? "/security" : "/";
   return <Routes>
-    <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
-    <Route path="/signup" element={user ? <Navigate to="/" replace /> : <SignUp />} />
+    <Route path="/login" element={user ? <Navigate to={authenticatedHome} replace /> : <Login />} />
+    <Route path="/signup" element={user ? <Navigate to={authenticatedHome} replace /> : <SignUp />} />
     <Route path="/auth/callback" element={<AuthCallback />} />
     <Route path="/forgot-password" element={<ForgotPassword />} />
     <Route path="/reset-password" element={<ResetPassword />} />
     <Route path="/accept-invite" element={<AcceptInvite />} />
-    <Route path="/security" element={loading ? <div className="login-page" role="status">Loading your account…</div> : user ? <SecurityCenter /> : <Navigate to="/login" replace />} />
-    <Route path="/company-onboarding" element={loading ? <div className="login-page" role="status">Loading your account…</div> : user && onboardingRequired ? <CompanyOnboarding /> : user ? <Navigate to="/" replace /> : <Navigate to="/login" replace />} />
-    <Route path="/*" element={loading ? <div className="login-page" role="status">Loading your account…</div> : user ? <ProtectedApp /> : <Navigate to="/login" replace />} />
+    <Route path="/security" element={loading && !user ? <div className="login-page" role="status">Loading your account…</div> : user ? <SecurityCenter /> : <Navigate to="/login" replace />} />
+    <Route path="/company-onboarding" element={loading && !user ? <div className="login-page" role="status">Loading your account…</div> : user && onboardingRequired ? <CompanyOnboarding /> : user ? <Navigate to="/" replace /> : <Navigate to="/login" replace />} />
+    <Route path="/*" element={loading && !user ? <div className="login-page" role="status">Loading your account…</div> : user ? <ProtectedApp /> : <Navigate to="/login" replace />} />
   </Routes>;
 }
 
