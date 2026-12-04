@@ -13,7 +13,7 @@ import httpx
 
 from app.models.constants import ACTIVE_INCIDENT_STATUSES
 from app.utils.exceptions import ConflictError, DatabaseError, ValidationError
-from app.utils.timeutil import now_iso
+from app.utils.timeutil import now_iso, parse_ts
 
 try:  # postgrest ships with supabase-py
     from postgrest.exceptions import APIError
@@ -29,7 +29,8 @@ BACKUP_META_COLUMNS = (
 )
 
 TENANT_TABLES = {"profiles", "devices", "monitoring_logs", "rules", "incidents",
-                 "config_backups", "automation_logs", "audit_logs"}
+                 "incident_events", "config_backups", "automation_logs", "audit_logs",
+                 "background_jobs", "device_credentials"}
 
 
 class _TenantBuilder:
@@ -454,7 +455,8 @@ class SupabaseRepository:
         return _first(_execute(self._t("incidents").select("*").eq("id", str(incident_id)).limit(1)))
 
     def list_incidents(self, status=None, severity=None, device_id=None, rule_id=None,
-                       active_only=False, limit=50, offset=0):
+                       active_only=False, correlation_id=None, assigned_to=None,
+                       limit=50, offset=0):
         q = self._t("incidents").select("*")
         if status:
             q = q.eq("status", status)
@@ -464,10 +466,56 @@ class SupabaseRepository:
             q = q.eq("device_id", device_id)
         if rule_id:
             q = q.eq("rule_id", rule_id)
+        if correlation_id:
+            q = q.eq("correlation_id", correlation_id)
+        if assigned_to:
+            q = q.eq("assigned_to", assigned_to)
         if active_only:
             q = q.in_("status", list(ACTIVE_INCIDENT_STATUSES))
         q = q.order("triggered_at", desc=True).range(offset, offset + limit - 1)
         return _execute(q).data
+
+    def update_incident(self, incident_id, data):
+        return _first(_execute(self._t("incidents").update(data).eq("id", str(incident_id))))
+
+    def insert_incident_event(self, data):
+        return _first(_execute(self._t("incident_events").insert(data)))
+
+    def list_incident_events(self, incident_id, limit=100, offset=0):
+        q = (self._t("incident_events").select("*").eq("incident_id", str(incident_id))
+             .order("created_at").range(offset, offset + limit - 1))
+        return _execute(q).data
+
+    def upsert_device_credential(self, data):
+        return _first(_execute(self._t("device_credentials").upsert(
+            data, on_conflict="device_id,credential_type"
+        )))
+
+    def get_device_credential(self, device_id, credential_type):
+        return _first(_execute(
+            self._t("device_credentials").select("*")
+            .eq("device_id", str(device_id))
+            .eq("credential_type", credential_type)
+            .limit(1)
+        ))
+
+    def list_device_credentials(self, device_id):
+        return _execute(
+            self._t("device_credentials").select("*").eq("device_id", str(device_id))
+        ).data
+
+    def list_all_device_credentials(self, device_id=None):
+        q = self._t("device_credentials").select("*")
+        if device_id:
+            q = q.eq("device_id", str(device_id))
+        return _execute(q).data
+
+    def delete_device_credential(self, device_id, credential_type):
+        return bool(_execute(
+            self._t("device_credentials").delete()
+            .eq("device_id", str(device_id))
+            .eq("credential_type", credential_type)
+        ).data)
 
     # ---------------------------------------------------------------- backups
     def insert_backup(self, data):
@@ -491,6 +539,36 @@ class SupabaseRepository:
         q = (self._t("config_backups").select(BACKUP_META_COLUMNS).eq("device_id", device_id)
              .eq("status", "success").order("created_at", desc=True).limit(1))
         return _first(_execute(q))
+
+    def prune_old_backups(self, keep_latest=30, older_than=None):
+        """Prune old successful backups per device.
+
+        Keeps the latest ``keep_latest`` successful backups per device, and
+        removes any backup older than ``older_than`` (an ISO-8601 timestamp)
+        that is not among those kept.
+        """
+        if older_than is None:
+            return 0
+        cutoff = parse_ts(older_than)
+        rows = _execute(
+            self._t("config_backups").select("id,device_id,created_at").eq("status", "success")
+        ).data
+        by_device = {}
+        for row in rows:
+            by_device.setdefault(str(row["device_id"]), []).append(row)
+
+        pruned = 0
+        for device_id, device_backups in by_device.items():
+            device_backups.sort(
+                key=lambda r: parse_ts(r.get("created_at") or ""), reverse=True
+            )
+            keep_ids = {str(r["id"]) for r in device_backups[:keep_latest]}
+            for row in device_backups[keep_latest:]:
+                row_time = parse_ts(row.get("created_at") or "")
+                if row_time is not None and row_time < cutoff and str(row["id"]) not in keep_ids:
+                    _execute(self._t("config_backups").delete().eq("id", str(row["id"])))
+                    pruned += 1
+        return pruned
 
     # ------------------------------------------------------- automation logs
     def insert_automation_log(self, data):
@@ -541,3 +619,47 @@ class SupabaseRepository:
         q = (self._t("automation_logs").select("*").in_("status", ["failed", "pending"])
              .lt("retry_count", max_retries).order("created_at").limit(100))
         return _execute(q).data
+
+    # -------------------------------------------------------- background jobs
+    def insert_background_job(self, data):
+        return _first(_execute(self._t("background_jobs").insert(data)))
+
+    def get_background_job(self, job_id):
+        return _first(_execute(self._t("background_jobs").select("*").eq("id", str(job_id)).limit(1)))
+
+    def update_background_job(self, job_id, data):
+        return _first(_execute(self._t("background_jobs").update(data).eq("id", str(job_id))))
+
+    def claim_background_job(self, job_id, worker_id):
+        now = now_iso()
+        return _first(_execute(
+            self._t("background_jobs")
+            .update({"status": "running", "locked_by": worker_id, "started_at": now})
+            .eq("id", str(job_id))
+            .in_("status", ["pending", "retrying"])
+        ))
+
+    def find_active_background_job(self, idempotency_key):
+        return _first(_execute(
+            self._t("background_jobs")
+            .select("*")
+            .eq("idempotency_key", idempotency_key)
+            .in_("status", ["pending", "running", "retrying"])
+            .limit(1)
+        ))
+
+    def list_background_jobs(self, status=None, job_type=None, limit=50, offset=0):
+        q = self._t("background_jobs").select("*")
+        if status:
+            q = q.eq("status", status)
+        if job_type:
+            q = q.eq("job_type", job_type)
+        q = q.order("created_at", desc=True).range(offset, offset + limit - 1)
+        return _execute(q).data
+
+    def consume_webhook_nonce(self, nonce, expires_at):
+        try:
+            _execute(self._t("webhook_nonces").insert({"nonce": str(nonce), "expires_at": expires_at}))
+            return True
+        except ConflictError:
+            return False

@@ -1,4 +1,5 @@
 import hashlib
+from datetime import timedelta
 
 import pytest
 
@@ -264,3 +265,226 @@ def test_n8n_scheduled_retry_reuses_execution_log(make_app, repo, container, dev
     log = repo.list_automation_logs(device_id=dev("main-rtr")["id"], limit=10)[0]
     assert log["status"] == "success" and log["retry_count"] == 1
     assert len(repo.list_backups(device_id=dev("main-rtr")["id"])) == 2
+
+
+class FakeRestoreConn:
+    def __init__(self, config=CONFIG_V1, interfaces=INTERFACES):
+        self.outputs = {
+            "show configuration commands": config,
+            "show interfaces": interfaces,
+        }
+        self.received_config = []
+        self.disconnected = False
+
+    def send_command(self, command):
+        return self.outputs.get(command, "")
+
+    def send_config_set(self, commands):
+        self.received_config.extend(commands)
+
+    def disconnect(self):
+        self.disconnected = True
+
+
+@pytest.fixture
+def restore_ssh(container):
+    state = {"config": CONFIG_V1, "conns": [], "kwargs": []}
+
+    def connect(**kwargs):
+        state["kwargs"].append(kwargs)
+        conn = FakeRestoreConn()
+        state["conns"].append(conn)
+        return conn
+
+    container.backups._connect = connect
+    return state
+
+
+def test_restore_without_confirmation_returns_plan(container, client, dev, restore_ssh):
+    router = dev("main-rtr")
+    backup_resp = client.post(f"/api/devices/{router['id']}/backup")
+    backup_id = backup_resp.get_json()["data"]["backup"]["id"]
+
+    resp = client.post(f"/api/backups/{backup_id}/restore")
+    assert resp.status_code == 202
+    data = resp.get_json()["data"]
+    assert data["confirmation_required"] is True
+    assert data["would_restore"] is True
+    assert data["dry_run"] is False
+    assert data["restored"] is not True
+    # Only the initial backup opened SSH; restore plan did not connect
+    assert len(restore_ssh["conns"]) == 1
+
+
+def test_restore_dry_run_returns_plan_without_pushing(container, client, dev, restore_ssh):
+    router = dev("main-rtr")
+    backup_resp = client.post(f"/api/devices/{router['id']}/backup")
+    backup_id = backup_resp.get_json()["data"]["backup"]["id"]
+
+    resp = client.post(f"/api/backups/{backup_id}/restore", json={"dry_run": True})
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["dry_run"] is True
+    assert data["would_restore"] is True
+    assert data["confirmation_required"] is False
+    assert data["configuration_lines"] > 0
+    assert data["checksum"] == backup_resp.get_json()["data"]["backup"]["checksum"]
+    # Only the initial backup opened SSH; dry run did not connect
+    assert len(restore_ssh["conns"]) == 1
+
+
+def test_restore_successful_pushes_config_and_records_rollback(container, client, dev, restore_ssh, repo):
+    router = dev("main-rtr")
+    backup_resp = client.post(f"/api/devices/{router['id']}/backup")
+    backup_id = backup_resp.get_json()["data"]["backup"]["id"]
+
+    resp = client.post(f"/api/backups/{backup_id}/restore", json={"confirmed": True})
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["restored"] is True
+    assert data["confirmation_required"] is False
+    assert data["checksum"] == backup_resp.get_json()["data"]["backup"]["checksum"]
+    assert data["pre_restore_backup_id"] is not None
+
+    # SSH connections: 1 (initial backup) + 1 (pre-restore backup) + 1 (config push) = 3
+    assert len(restore_ssh["conns"]) == 3
+    assert restore_ssh["conns"][2].disconnected is True
+    pushed = "\n".join(restore_ssh["conns"][2].received_config)
+    assert pushed == CONFIG_V1.strip()
+
+    # A rollback-type backup row was recorded
+    rollback_backups = [b for b in repo.list_backups(device_id=router["id"])
+                        if b["backup_type"] == "rollback"]
+    assert len(rollback_backups) == 1
+    assert rollback_backups[0]["status"] == "success"
+    assert rollback_backups[0]["metadata"]["restored_from_backup_id"] == backup_id
+
+
+def test_restore_failed_backup_rejected(container, client, repo, dev, restore_ssh):
+    router = dev("main-rtr")
+    failed = repo.insert_backup({
+        "device_id": router["id"], "backup_type": "manual", "status": "failed",
+        "error_message": "connection timeout", "completed_at": None,
+    })
+    resp = client.post(f"/api/backups/{failed['id']}/restore", json={"confirmed": True})
+    assert resp.status_code == 400
+    assert resp.get_json()["error"]["code"] == "validation_error"
+    assert restore_ssh["conns"] == []
+
+
+def test_restore_unknown_backup_404(container, client, restore_ssh):
+    resp = client.post(
+        "/api/backups/5b3b5b3b-5b3b-4b3b-8b3b-5b3b5b3b5b3b/restore",
+        json={"confirmed": True},
+    )
+    assert resp.status_code == 404
+    assert restore_ssh["conns"] == []
+
+
+def test_compare_backups_returns_diff(container, client, dev, ssh):
+    router = dev("main-rtr")
+    first = client.post(f"/api/devices/{router['id']}/backup").get_json()["data"]["backup"]
+    ssh["config"] = CONFIG_V2
+    second = client.post(f"/api/devices/{router['id']}/backup").get_json()["data"]["backup"]
+
+    resp = client.get(f"/api/backups/{first['id']}/compare/{second['id']}")
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["identical"] is False
+    assert data["backup_a"]["id"] == first["id"]
+    assert data["backup_b"]["id"] == second["id"]
+    assert data["lines_b"] > data["lines_a"]
+    assert "@@" in data["diff"] or "+" in data["diff"]
+
+
+def test_compare_backups_identical(container, client, dev, ssh):
+    router = dev("main-rtr")
+    first = client.post(f"/api/devices/{router['id']}/backup").get_json()["data"]["backup"]
+    same = client.post(f"/api/devices/{router['id']}/backup").get_json()["data"]["backup"]
+
+    resp = client.get(f"/api/backups/{first['id']}/compare/{same['id']}")
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["identical"] is True
+    assert data["diff"] == ""
+    assert data["backup_a"]["id"] == first["id"]
+    assert data["backup_b"]["id"] == same["id"]
+
+
+def test_compare_unknown_backup_404(container, client):
+    resp = client.get(
+        "/api/backups/5b3b5b3b-5b3b-4b3b-8b3b-5b3b5b3b5b3b/compare/"
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    )
+    assert resp.status_code == 404
+
+
+def test_rollback_endpoint(container, client, dev, restore_ssh):
+    router = dev("main-rtr")
+    backup_resp = client.post(f"/api/devices/{router['id']}/backup")
+    backup_id = backup_resp.get_json()["data"]["backup"]["id"]
+
+    resp = client.post(f"/api/backups/{backup_id}/rollback", json={"confirmed": True})
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["restored"] is True
+    assert data["rolled_back_to_backup_id"] == backup_id
+    # 1 (initial backup) + 1 (pre-restore backup) + 1 (config push) = 3 SSH connections
+    assert len(restore_ssh["conns"]) == 3
+    assert restore_ssh["conns"][2].disconnected is True
+    pushed = "\n".join(restore_ssh["conns"][2].received_config)
+    assert pushed == CONFIG_V1.strip()
+
+
+def test_restore_backup_requires_restore_permission(make_app, container):
+    app = make_app(auth_test_bypass=False)
+    client = app.test_client()
+    resp = client.post(
+        "/api/backups/5b3b5b3b-5b3b-4b3b-8b3b-5b3b5b3b5b3b/restore",
+        json={"confirmed": True},
+    )
+    assert resp.status_code == 401
+
+
+def test_prune_old_backups_keeps_latest(repo, dev):
+    from app.utils.timeutil import utcnow
+
+    router = dev("main-rtr")
+    now = utcnow()
+
+    # Create 5 successful backups with staggered timestamps
+    ids = []
+    for i in range(5):
+        created = (now - timedelta(days=5 - i)).isoformat()
+        row = repo.insert_backup({
+            "device_id": router["id"], "backup_type": "manual", "status": "success",
+            "configuration": f"config version {i}\n", "checksum": "a" * 64,
+            "created_at": created, "completed_at": created,
+        })
+        ids.append(row["id"])
+
+    # Add one failed backup (should not be pruned/counted)
+    repo.insert_backup({
+        "device_id": router["id"], "backup_type": "manual", "status": "failed",
+        "error_message": "timeout", "completed_at": now.isoformat(),
+    })
+
+    # Prune: keep latest 2, remove anything older than 2 days ago
+    cutoff = (now - timedelta(days=2)).isoformat()
+    pruned = repo.prune_old_backups(keep_latest=2, older_than=cutoff)
+
+    assert pruned == 3  # the three oldest backups are pruned
+
+    remaining = repo.list_backups(device_id=router["id"], status="success")
+    assert len(remaining) == 2  # latest 2 remain
+    remaining_ids = {b["id"] for b in remaining}
+    assert ids[-1] in remaining_ids and ids[-2] in remaining_ids
+    assert ids[0] not in remaining_ids and ids[1] not in remaining_ids
+
+    # Failed backup is untouched
+    failed = [b for b in repo.list_backups(device_id=router["id"]) if b["status"] == "failed"]
+    assert len(failed) == 1
+
+    # Failed backup is untouched
+    failed = [b for b in repo.list_backups(device_id=router["id"]) if b["status"] == "failed"]
+    assert len(failed) == 1

@@ -206,6 +206,7 @@ CREATE TRIGGER trg_incidents_updated_at BEFORE UPDATE ON incidents
 CREATE TABLE IF NOT EXISTS config_backups (
     id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     device_id           uuid NOT NULL REFERENCES devices(id) ON DELETE RESTRICT,
+    company_id          uuid,
     configuration       text,
     interfaces_snapshot text,
     backup_type         text NOT NULL DEFAULT 'manual',
@@ -216,7 +217,7 @@ CREATE TABLE IF NOT EXISTS config_backups (
     error_message       text,
     metadata            jsonb NOT NULL DEFAULT '{}'::jsonb,
 
-    CONSTRAINT backups_type_valid CHECK (backup_type IN ('manual','scheduled','incident_triggered')),
+    CONSTRAINT backups_type_valid CHECK (backup_type IN ('manual','scheduled','incident_triggered','pre_restore','rollback')),
     CONSTRAINT backups_status_valid CHECK (status IN ('success','failed')),
     CONSTRAINT backups_checksum_format CHECK (checksum IS NULL OR checksum ~ '^[0-9a-f]{64}$'),
     -- a successful backup can never carry an empty configuration
@@ -228,6 +229,7 @@ CREATE TABLE IF NOT EXISTS config_backups (
 
 CREATE INDEX IF NOT EXISTS idx_backups_device_time ON config_backups (device_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_backups_device_checksum ON config_backups (device_id, checksum);
+CREATE INDEX IF NOT EXISTS idx_backups_company_id ON config_backups (company_id) WHERE company_id IS NOT NULL;
 
 -- ---------------------------------------------------------------------
 -- 6. automation_logs

@@ -6,8 +6,8 @@ ROLE_PERMISSIONS = {
         "monitoring.read", "monitoring.manage", "rules.read", "rules.create",
         "rules.update", "rules.delete", "incidents.read", "incidents.acknowledge",
         "incidents.resolve", "automation.read", "automation.execute", "backups.read",
-        "backups.create", "users.read", "users.create", "users.update", "users.suspend",
-        "roles.read", "roles.assign", "audit.read",
+        "backups.create", "backups.restore", "users.read", "users.create",
+        "users.update", "users.suspend", "roles.read", "roles.assign", "audit.read",
     },
     # Operational permissions are withheld until every operational query is
     # tenant-scoped. User administration is company-scoped in UserService.
@@ -15,7 +15,7 @@ ROLE_PERMISSIONS = {
         "users.read", "users.create", "users.update", "users.suspend",
         "roles.read", "roles.assign", "audit.read",
         "devices.read", "monitoring.read", "rules.read", "incidents.read",
-        "automation.read", "backups.read",
+        "automation.read", "backups.read", "backups.restore",
     },
     "network_operator": {
         "devices.read", "monitoring.read", "monitoring.manage", "rules.read",

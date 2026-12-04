@@ -3,7 +3,10 @@ import ipaddress
 import re
 import uuid
 
-from app.models.constants import DEVICE_STATUSES, DEVICE_TYPES, MONITORING_METHODS
+from app.models.constants import (
+    DEVICE_STATUSES, DEVICE_TYPES, MONITORING_METHODS,
+    SNMP_VERSIONS, SNMPV3_AUTH_PROTOCOLS, SNMPV3_PRIV_PROTOCOLS,
+)
 from app.utils.exceptions import ValidationError
 from app.utils.timeutil import parse_ts
 
@@ -20,6 +23,24 @@ DEVICE_WRITABLE = {
     "monitoring_enabled",
     "monitoring_method",
     "monitor_interval_seconds",
+    "parent_device_id",
+    "monitoring_config",
+}
+
+MONITORING_CONFIG_KEYS = {
+    "monitor_port",
+    "ping_count",
+    "ping_timeout_seconds",
+    "ping_interval_seconds",
+    "snmp_version",
+    "snmp_port",
+    "snmp_timeout_seconds",
+    "snmp_retries",
+    "snmp_v3_username",
+    "snmp_v3_auth_protocol",
+    "snmp_v3_priv_protocol",
+    "collect_interfaces",
+    "collect_resources",
 }
 
 
@@ -170,4 +191,78 @@ def validate_device_payload(payload, *, partial=False):
             raise ValidationError("monitor_interval_seconds must be an integer between 5 and 3600.")
         clean["monitor_interval_seconds"] = value
 
+    if "parent_device_id" in payload:
+        parent_id = payload["parent_device_id"]
+        clean["parent_device_id"] = validate_uuid(parent_id, "parent_device_id") if parent_id is not None else None
+
+    if "monitoring_config" in payload:
+        clean["monitoring_config"] = validate_monitoring_config(payload["monitoring_config"])
+
     return clean
+
+
+def validate_monitoring_config(cfg):
+    if cfg is None:
+        return {}
+    if not isinstance(cfg, dict):
+        raise ValidationError("monitoring_config must be a JSON object.")
+    unknown = sorted(set(cfg) - MONITORING_CONFIG_KEYS)
+    if unknown:
+        raise ValidationError(f"Unknown monitoring_config keys: {', '.join(unknown)}.")
+    out = {}
+    for port_key in ("monitor_port", "snmp_port"):
+        if port_key in cfg and cfg[port_key] is not None:
+            p = cfg[port_key]
+            if isinstance(p, bool) or not isinstance(p, int) or not 1 <= p <= 65535:
+                raise ValidationError(f"{port_key} must be an integer between 1 and 65535.")
+            out[port_key] = p
+    if "ping_count" in cfg and cfg["ping_count"] is not None:
+        v = cfg["ping_count"]
+        if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 10:
+            raise ValidationError("ping_count must be an integer between 1 and 10.")
+        out["ping_count"] = v
+    if "ping_timeout_seconds" in cfg and cfg["ping_timeout_seconds"] is not None:
+        v = cfg["ping_timeout_seconds"]
+        if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 30:
+            raise ValidationError("ping_timeout_seconds must be an integer between 1 and 30.")
+        out["ping_timeout_seconds"] = v
+    if "ping_interval_seconds" in cfg and cfg["ping_interval_seconds"] is not None:
+        v = cfg["ping_interval_seconds"]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.2 <= float(v) <= 5.0:
+            raise ValidationError("ping_interval_seconds must be between 0.2 and 5.")
+        out["ping_interval_seconds"] = float(v)
+    if "snmp_version" in cfg and cfg["snmp_version"] is not None:
+        out["snmp_version"] = validate_choice(str(cfg["snmp_version"]).strip(), SNMP_VERSIONS, "snmp_version")
+    if "snmp_timeout_seconds" in cfg and cfg["snmp_timeout_seconds"] is not None:
+        v = cfg["snmp_timeout_seconds"]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.5 <= float(v) <= 30.0:
+            raise ValidationError("snmp_timeout_seconds must be between 0.5 and 30.")
+        out["snmp_timeout_seconds"] = float(v)
+    if "snmp_retries" in cfg and cfg["snmp_retries"] is not None:
+        v = cfg["snmp_retries"]
+        if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 5:
+            raise ValidationError("snmp_retries must be between 0 and 5.")
+        out["snmp_retries"] = v
+    if "snmp_v3_username" in cfg and cfg["snmp_v3_username"] is not None:
+        u = str(cfg["snmp_v3_username"]).strip()
+        if not u or len(u) > 64:
+            raise ValidationError("snmp_v3_username must be 1-64 characters.")
+        out["snmp_v3_username"] = u
+    if "snmp_v3_auth_protocol" in cfg and cfg["snmp_v3_auth_protocol"] is not None:
+        out["snmp_v3_auth_protocol"] = validate_choice(
+            str(cfg["snmp_v3_auth_protocol"]).strip().upper(),
+            SNMPV3_AUTH_PROTOCOLS,
+            "snmp_v3_auth_protocol",
+        )
+    if "snmp_v3_priv_protocol" in cfg and cfg["snmp_v3_priv_protocol"] is not None:
+        out["snmp_v3_priv_protocol"] = validate_choice(
+            str(cfg["snmp_v3_priv_protocol"]).strip().upper(),
+            SNMPV3_PRIV_PROTOCOLS,
+            "snmp_v3_priv_protocol",
+        )
+    for bkey in ("collect_interfaces", "collect_resources"):
+        if bkey in cfg and cfg[bkey] is not None:
+            if not isinstance(cfg[bkey], bool):
+                raise ValidationError(f"{bkey} must be a boolean.")
+            out[bkey] = cfg[bkey]
+    return out

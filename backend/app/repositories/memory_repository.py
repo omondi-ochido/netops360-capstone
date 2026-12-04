@@ -40,8 +40,12 @@ class InMemoryRepository:
         self.monitoring_logs = []
         self.rules = {}
         self.incidents = {}
+        self.incident_events = []
         self.backups = {}
+        self.device_credentials = {}
         self.automation_logs = {}
+        self.background_jobs = {}
+        self.webhook_nonces = {}
         self.audit_logs = []
         self.profiles = {}
         self.companies = {}
@@ -547,15 +551,72 @@ class InMemoryRepository:
 
     @guarded
     def list_incidents(self, status=None, severity=None, device_id=None, rule_id=None,
-                       active_only=False, limit=50, offset=0):
+                       active_only=False, correlation_id=None, assigned_to=None,
+                       limit=50, offset=0):
         rows = [i for i in self.incidents.values()
                 if (status is None or i["status"] == status)
                 and (severity is None or i["severity"] == severity)
                 and (device_id is None or i["device_id"] == device_id)
                 and (rule_id is None or i["rule_id"] == rule_id)
+                and (correlation_id is None or i.get("correlation_id") == correlation_id)
+                and (assigned_to is None or i.get("assigned_to") == assigned_to)
                 and (not active_only or i["status"] in ACTIVE_INCIDENT_STATUSES)]
         rows.sort(key=lambda i: parse_ts(i["triggered_at"]), reverse=True)
         return copy.deepcopy(_page(rows, limit, offset))
+
+    @guarded
+    def update_incident(self, incident_id, data):
+        row = self.incidents.get(str(incident_id))
+        if row is None:
+            return None
+        row.update(data)
+        row["updated_at"] = now_iso()
+        return copy.deepcopy(row)
+
+    @guarded
+    def insert_incident_event(self, data):
+        row = {"id": str(uuid.uuid4()), "created_at": now_iso(), "metadata": {}, **data}
+        self.incident_events.append(row)
+        return copy.deepcopy(row)
+
+    @guarded
+    def list_incident_events(self, incident_id, limit=100, offset=0):
+        rows = [e for e in self.incident_events if e["incident_id"] == str(incident_id)]
+        rows.sort(key=lambda e: parse_ts(e["created_at"]))
+        return copy.deepcopy(_page(rows, limit, offset))
+
+    @guarded
+    def upsert_device_credential(self, data):
+        key = (str(data["device_id"]), data["credential_type"])
+        existing = self.device_credentials.get(key)
+        now = now_iso()
+        if existing:
+            existing.update({**data, "updated_at": now})
+            return copy.deepcopy(existing)
+        row = {"id": str(uuid.uuid4()), "created_at": now, "updated_at": now, **data}
+        self.device_credentials[key] = row
+        return copy.deepcopy(row)
+
+    @guarded
+    def get_device_credential(self, device_id, credential_type):
+        return copy.deepcopy(self.device_credentials.get((str(device_id), credential_type)))
+
+    @guarded
+    def list_device_credentials(self, device_id):
+        rows = [v for (did, _), v in self.device_credentials.items() if did == str(device_id)]
+        return copy.deepcopy(rows)
+
+    @guarded
+    def list_all_device_credentials(self, device_id=None):
+        rows = [
+            v for (did, _), v in self.device_credentials.items()
+            if device_id is None or did == str(device_id)
+        ]
+        return copy.deepcopy(rows)
+
+    @guarded
+    def delete_device_credential(self, device_id, credential_type):
+        return self.device_credentials.pop((str(device_id), credential_type), None) is not None
 
     # ---------------------------------------------------------------- backups
     @guarded
@@ -595,6 +656,29 @@ class InMemoryRepository:
         row.pop("configuration", None)
         row.pop("interfaces_snapshot", None)
         return row
+
+    @guarded
+    def prune_old_backups(self, keep_latest=30, older_than=None):
+        if older_than is None:
+            return 0
+        cutoff = parse_ts(older_than)
+        by_device = {}
+        for b in self.backups.values():
+            if b["status"] == "success":
+                by_device.setdefault(str(b["device_id"]), []).append(b)
+
+        pruned = 0
+        for device_id, device_backups in by_device.items():
+            device_backups.sort(
+                key=lambda b: parse_ts(b.get("created_at") or ""), reverse=True
+            )
+            keep_ids = {str(b["id"]) for b in device_backups[:keep_latest]}
+            for b in device_backups[keep_latest:]:
+                row_time = parse_ts(b.get("created_at") or "")
+                if row_time is not None and row_time < cutoff and str(b["id"]) not in keep_ids:
+                    del self.backups[str(b["id"])]
+                    pruned += 1
+        return pruned
 
     # ------------------------------------------------------- automation logs
     @guarded
@@ -670,3 +754,88 @@ class InMemoryRepository:
         rows = [a for a in self.automation_logs.values()
                 if a["status"] in ("failed", "pending") and a["retry_count"] < max_retries]
         return copy.deepcopy(rows)
+
+    # -------------------------------------------------------- background jobs
+    @guarded
+    def insert_background_job(self, data):
+        ikey = data.get("idempotency_key")
+        if ikey:
+            for existing in self.background_jobs.values():
+                if existing.get("idempotency_key") == ikey and existing["status"] in ("pending", "running", "retrying"):
+                    raise ConflictError("An active job with this idempotency key already exists.")
+        now = now_iso()
+        row = {
+            "id": str(uuid.uuid4()),
+            "company_id": None,
+            "celery_task_id": None,
+            "status": "pending",
+            "payload": {},
+            "result": None,
+            "error_message": None,
+            "retry_count": 0,
+            "max_retries": 3,
+            "next_retry_at": None,
+            "locked_by": None,
+            "started_at": None,
+            "completed_at": None,
+            "created_at": now,
+            "updated_at": now,
+            **data,
+        }
+        self.background_jobs[row["id"]] = row
+        return copy.deepcopy(row)
+
+    @guarded
+    def get_background_job(self, job_id):
+        return copy.deepcopy(self.background_jobs.get(str(job_id)))
+
+    @guarded
+    def update_background_job(self, job_id, data):
+        row = self.background_jobs.get(str(job_id))
+        if row is None:
+            return None
+        row.update(data)
+        row["updated_at"] = now_iso()
+        return copy.deepcopy(row)
+
+    @guarded
+    def claim_background_job(self, job_id, worker_id):
+        row = self.background_jobs.get(str(job_id))
+        if row is None or row["status"] not in ("pending", "retrying"):
+            return None
+        now = now_iso()
+        row.update({
+            "status": "running",
+            "locked_by": worker_id,
+            "started_at": now,
+            "updated_at": now,
+        })
+        return copy.deepcopy(row)
+
+    @guarded
+    def find_active_background_job(self, idempotency_key):
+        for row in self.background_jobs.values():
+            if row.get("idempotency_key") == idempotency_key and row["status"] in ("pending", "running", "retrying"):
+                return copy.deepcopy(row)
+        return None
+
+    @guarded
+    def list_background_jobs(self, status=None, job_type=None, limit=50, offset=0):
+        rows = [
+            j for j in self.background_jobs.values()
+            if (status is None or j["status"] == status)
+            and (job_type is None or j["job_type"] == job_type)
+        ]
+        rows.sort(key=lambda j: parse_ts(j["created_at"]), reverse=True)
+        return copy.deepcopy(_page(rows, limit, offset))
+
+    @guarded
+    def consume_webhook_nonce(self, nonce, expires_at):
+        now = utcnow()
+        expired = [k for k, exp in self.webhook_nonces.items() if parse_ts(exp) <= now]
+        for k in expired:
+            del self.webhook_nonces[k]
+        if nonce in self.webhook_nonces:
+            return False
+        self.webhook_nonces[nonce] = expires_at
+        return True

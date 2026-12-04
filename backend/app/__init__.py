@@ -9,6 +9,7 @@ from werkzeug.exceptions import HTTPException
 
 from app.config import Config
 from app.extensions import Container, cors
+from app.tasks.celery_app import is_celery_available
 from app.utils.exceptions import AppError
 from app.utils.responses import error_response
 
@@ -17,6 +18,10 @@ logger = logging.getLogger(__name__)
 
 def _should_start_monitor(config):
     if not config.monitoring_enabled or config.testing:
+        return False
+    if config.scheduler_mode in ("disabled", "celery_beat"):
+        return False
+    if config.scheduler_mode == "auto" and (config.redis_url or config.celery_broker_url) and is_celery_available():
         return False
     # `flask run --debug` imports the app in both the reloader parent and its child;
     # only the child (WERKZEUG_RUN_MAIN=true) may run the monitoring loop.
