@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import DeviceControlCenter from "../components/DeviceControlCenter";
 import { backupDeviceConfig, fetchDeviceHistory, getDevice, updateDevice } from "../services/deviceService";
 
 function DeviceDetails({ deviceId, device: selectedDevice, onBack, backLabel = "Back to inventory" }) {
@@ -148,6 +149,8 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack, backLabel = "
         </div>
       </section>
 
+      <DeviceControlCenter key={device.id} device={device} />
+
       <section className="details-grid">
         <div className="panel-card">
           <div className="panel-header-row">
@@ -164,6 +167,14 @@ function DeviceDetails({ deviceId, device: selectedDevice, onBack, backLabel = "
             <div><label>Device Type</label><strong>{device.deviceType}</strong></div>
             <div><label>Operating System</label><strong>{device.os || "Not specified"}</strong></div>
             <div><label>Site</label><strong>{device.site}</strong></div>
+            {["host", "pc", "workstation"].includes(deviceType) && (
+              <>
+                <div><label>Subnet / VLAN</label><strong>{device.subnet || "Unknown"}{device.vlan ? ` · ${device.vlan}` : ""}</strong></div>
+                <div><label>Gateway</label><strong>{device.gateway || "Unknown"}</strong></div>
+                <div><label>Address assignment</label><strong><span className={`status-badge ${device.addressAssignment === "DHCP" ? "device-session-badge" : "neutral"}`}>{device.addressAssignment || "Static"}</span></strong></div>
+                <div><label>DHCP lease</label><strong>{device.dhcpLease?.expires_at ? new Date(device.dhcpLease.expires_at).toLocaleString() : device.dhcpLease ? "No expiry" : "No active lease"}</strong></div>
+              </>
+            )}
             <div><label>Last Checked</label><strong>{device.lastChecked}</strong></div>
             <div>
               <label htmlFor="device-monitoring-protocol">Monitoring protocol</label>

@@ -71,7 +71,11 @@ export function getAuthHeaders(options = {}, accessToken = "") {
 }
 
 async function send(path, options, accessToken, signal) {
-  const { accessToken: _ignoredAccessToken, ...fetchOptions } = options;
+  const {
+    accessToken: _ignoredAccessToken,
+    timeoutMs: _ignoredTimeoutMs,
+    ...fetchOptions
+  } = options;
   const headers = getAuthHeaders(fetchOptions, accessToken);
   try {
     return await fetch(`${API_BASE_URL}${path}`, { ...fetchOptions, headers, signal });
@@ -84,6 +88,9 @@ async function send(path, options, accessToken, signal) {
 }
 
 export async function apiRequest(path, options = {}) {
+  const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+    ? Math.min(options.timeoutMs, 120000)
+    : API_REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
   const externalSignal = options.signal;
   const abortFromExternalSignal = () => controller.abort(externalSignal.reason);
@@ -165,14 +172,14 @@ export async function apiRequest(path, options = {}) {
     timeoutId = setTimeout(() => {
       timedOut = true;
       controller.abort();
-      reject(new Error(`Backend API request timed out after ${API_REQUEST_TIMEOUT_MS}ms.`));
-    }, API_REQUEST_TIMEOUT_MS);
+      reject(new Error(`Backend API request timed out after ${timeoutMs}ms.`));
+    }, timeoutMs);
   });
 
   try {
     return await Promise.race([request(), timeout]);
   } catch (requestError) {
-    if (timedOut) throw new Error(`Backend API request timed out after ${API_REQUEST_TIMEOUT_MS}ms.`);
+    if (timedOut) throw new Error(`Backend API request timed out after ${timeoutMs}ms.`);
     throw requestError;
   } finally {
     clearTimeout(timeoutId);

@@ -171,6 +171,8 @@ function Dashboard({ onViewDevice, onNavigate }) {
               <tr>
                 <th>Hostname</th>
                 <th>IP Address</th>
+                <th>Subnet / VLAN</th>
+                <th>Address Type</th>
                 <th>Type</th>
                 <th>Site</th>
                 <th>Status</th>
@@ -184,6 +186,8 @@ function Dashboard({ onViewDevice, onNavigate }) {
                 <tr key={device.id}>
                   <td>{device.hostname}</td>
                   <td>{device.ipAddress}</td>
+                  <td>{["Host", "Pc", "PC", "Workstation"].includes(device.deviceType) ? `${device.subnet || "—"}${device.vlan ? ` · ${device.vlan}` : ""}` : "—"}</td>
+                  <td>{["Host", "Pc", "PC", "Workstation"].includes(device.deviceType) && <span className={`status-badge ${device.addressAssignment === "DHCP" ? "device-session-badge" : "neutral"}`}>{device.addressAssignment || "Static"}</span>}</td>
                   <td>{device.deviceType}</td>
                   <td>{device.site}</td>
                   <td>
@@ -199,7 +203,7 @@ function Dashboard({ onViewDevice, onNavigate }) {
                 </tr>
               ))}
               {devices.length === 0 && (
-                <tr><td colSpan="8" className="empty-table-message">{isLoading ? "Loading devices..." : "No devices available."}</td></tr>
+                <tr><td colSpan="10" className="empty-table-message">{isLoading ? "Loading devices..." : "No devices available."}</td></tr>
               )}
             </tbody>
           </table>

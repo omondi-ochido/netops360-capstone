@@ -3,7 +3,7 @@ from flask import Blueprint, g, jsonify, request
 from app.extensions import get_container
 from app.services.backup_service import safe_backup_view
 from app.services.device_service import legacy_view, resolve_device
-from app.utils.auth import require_backup_automation, require_permission
+from app.utils.auth import require_backup_automation, require_permission, require_permission_or_roles
 from app.utils.exceptions import AppError, ConflictError, ValidationError
 from app.utils.responses import error_response, ok, ok_list
 from app.utils.timeutil import now_iso
@@ -69,6 +69,8 @@ def list_devices():
         devices = devices[offset:offset + limit]
     else:
         devices = c.devices.list(status=status, limit=limit, offset=offset)
+    if not getattr(g, "backup_automation_token", False):
+        devices = c.device_config.enrich_pc_devices(devices)
     devices = [_include_latest_snmp_info(c, device) for device in devices]
     rows = [legacy_view(d) for d in devices]
     return jsonify({"data": rows, "devices": rows,
@@ -80,8 +82,82 @@ def list_devices():
 @require_permission("devices.read")
 def get_device(device_id):
     c = get_container()
-    device = _include_latest_snmp_info(c, c.devices.get(device_id))
+    device = c.device_config.enrich_pc_devices([c.devices.get(device_id)])[0]
+    device = _include_latest_snmp_info(c, device)
     return ok(legacy_view(device))
+
+
+@bp.post("/<device_id>/login")
+@require_permission_or_roles(
+    "devices.update", "super_admin", "admin", "company_admin", "network_operator",
+)
+def login_device(device_id):
+    c = get_container()
+    result = c.device_config.login(device_id, json_body(request), g.auth_identity["sub"])
+    return ok(result)
+
+
+@bp.post("/<device_id>/configure")
+@require_permission_or_roles(
+    "devices.update", "super_admin", "admin", "company_admin", "network_operator",
+)
+def configure_device(device_id):
+    c = get_container()
+    payload = json_body(request)
+    result = c.device_config.execute_read_commands(
+        device_id, payload, g.auth_identity["sub"], request.headers.get("X-Device-Session"),
+    )
+    return ok(result)
+
+
+@bp.route("/<device_id>/dhcp-dns", methods=["GET", "POST"])
+@require_permission_or_roles(
+    "devices.update", "super_admin", "admin", "company_admin", "network_operator",
+)
+def device_dhcp_dns(device_id):
+    c = get_container()
+    payload = json_body(request) if request.method == "POST" else {}
+    result = c.device_config.dhcp_dns(
+        device_id, "get" if request.method == "GET" else "post", payload,
+        g.auth_identity["sub"], request.headers.get("X-Device-Session"),
+    )
+    return ok(result)
+
+
+@bp.route("/<device_id>/acls", methods=["GET", "POST"])
+@require_permission_or_roles(
+    "devices.update", "super_admin", "admin", "company_admin", "network_operator",
+)
+def device_acls(device_id):
+    c = get_container()
+    payload = json_body(request) if request.method == "POST" else {}
+    result = c.device_config.acls(
+        device_id, "get" if request.method == "GET" else "post", payload,
+        g.auth_identity["sub"], request.headers.get("X-Device-Session"),
+    )
+    return ok(result)
+
+
+@bp.route("/<device_id>/vlans", methods=["GET", "POST"])
+@require_permission_or_roles(
+    "devices.update", "super_admin", "admin", "company_admin", "network_operator",
+)
+def device_vlans(device_id):
+    c = get_container()
+    payload = json_body(request) if request.method == "POST" else {}
+    device = c.devices.get(device_id)
+    if device["device_type"] == "router":
+        result = c.device_config.acls(
+            device_id, "get" if request.method == "GET" else "post",
+            {**payload, "resource": "vlan"}, g.auth_identity["sub"],
+            request.headers.get("X-Device-Session"),
+        )
+    else:
+        result = c.device_config.switch_vlans(
+            device_id, "get" if request.method == "GET" else "post", payload,
+            g.auth_identity["sub"], request.headers.get("X-Device-Session"),
+        )
+    return ok(result)
 
 
 @bp.post("", strict_slashes=False)

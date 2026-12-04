@@ -8,6 +8,7 @@ logger = logging.getLogger(__name__)
 SAFE_FIELDS = {
     "device": ("id", "hostname", "ip_address", "device_type", "site", "monitoring_enabled",
                "monitoring_method", "monitor_interval_seconds", "is_active", "current_status"),
+    "device_config": ("device_id", "commands", "output"),
     "rule": ("id", "name", "metric", "operator", "threshold", "severity", "enabled",
              "scope", "device_id"),
     "incident": ("id", "device_id", "rule_id", "status", "severity", "acknowledged_at",

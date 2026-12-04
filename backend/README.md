@@ -39,8 +39,8 @@ python run.py               # http://localhost:5050
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | yes | server-side only |
 | `SUPABASE_JWT_ISSUER`, `SUPABASE_JWT_AUDIENCE` | yes for auth | token issuer defaults to `<SUPABASE_URL>/auth/v1`; audience defaults to `authenticated` |
 | `FRONTEND_URL` | no | allow-listed redirect base for Auth invitations; default `http://localhost:5173` |
-| `NETOPS_SSH_USERNAME`, `NETOPS_SSH_PASSWORD` | VyOS router backups | never hardcoded or logged |
-| `NETOPS_SWITCH_SSH_USERNAME`, `NETOPS_SWITCH_SSH_PASSWORD` | Alpine/Linux Open vSwitch backups; username defaults to `root` | set the password in the backend environment; never hardcoded or logged |
+| `NETOPS_SSH_USERNAME`, `NETOPS_SSH_PASSWORD` | Saved VyOS router and Linux server credentials | never hardcoded or logged |
+| `NETOPS_SWITCH_SSH_USERNAME`, `NETOPS_SWITCH_SSH_PASSWORD` | Saved Alpine/Linux Open vSwitch credentials; username defaults to `root` | set the password in the backend environment; never hardcoded or logged |
 | `N8N_WEBHOOK_URL`, `N8N_WEBHOOK_SECRET` | for automation | empty URL = automation off, no log noise |
 | `N8N_BACKUP_API_TOKEN` | for n8n backup workflows | dedicated scoped bearer token for inventory and backup initiation only |
 | `CORS_ALLOWED_ORIGINS` | no | comma-separated; default `http://localhost:5173`; `*` is rejected |
@@ -78,7 +78,29 @@ Protected endpoints require a Supabase bearer token and the listed permission. P
 | `POST /api/incidents/<id>/acknowledge`, `/resolve` | `incidents.acknowledge/resolve` | |
 | `GET /api/backups*` | `backups.read` | detail form returns configuration text |
 | `GET /api/automation/logs` / retry | `automation.read/execute` | |
-| `POST /api/users/invite` | `users.create` | Legacy admin invitation flow; `/api/users` is an alias. New `company_admin` role has no permissions until tenant scoping is deployed. |
+| `POST /api/users/invite` | `users.create` | Legacy admin invitation flow; `/api/users` is an alias. |
+
+### Device configuration console
+
+Apply `database/migrations/202612040001_netops_device_configuration.sql` after the existing
+Auth/RBAC migrations. It grants `devices.configure` to `admin`, `company_admin`,
+`network_operator`, and `super_admin`; viewers do not receive it.
+
+| Method & path | Permission | Notes |
+|---|---|---|
+| `POST /api/devices/<id>/login` | `devices.configure` | Verifies SSH on port 22; accepts credentials or `use_saved_credentials: true`; returns a five-minute, user/device-bound session token. |
+| `POST /api/devices/<id>/configure` | `devices.configure` | Runs only an allow-listed set of read-only diagnostics. Configuration changes must use the typed management endpoints below. |
+| `GET/POST /api/devices/<id>/dhcp-dns` | `devices.configure` | MAIN-SERVER dnsmasq pools, leases and local A-records; POST validates, snapshots, tests, writes and restarts dnsmasq. |
+| `GET/POST /api/devices/<id>/acls` | `devices.configure` | main-rtr firewall rules and VLAN interfaces; writes are validated, snapshotted, committed and saved. |
+| `GET/POST /api/devices/<id>/vlans` | `devices.configure` | OVS port tags/trunks for switches, or VLAN subinterfaces for the router. |
+
+After login, send the returned session in the `X-Device-Session` header for the GET/POST
+configuration endpoints. Session credentials are held only in process memory until expiry and
+are bound to the authenticated user and device. The device console does not accept arbitrary shell
+commands; structured operations are validated to avoid shell injection and accidental destructive
+changes. Successful changes create a pre-change `config_backups` record and an `audit_logs` entry.
+`GET /api/devices` enriches host devices from the cached live MAIN-SERVER DHCP lease file when
+SSH is available; static inventory remains available if the lease source cannot be reached.
 
 ### Company registration
 

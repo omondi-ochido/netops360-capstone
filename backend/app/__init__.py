@@ -45,7 +45,7 @@ def create_app(config_overrides=None, repository=None):
 
     app = Flask(__name__)
     cors.init_app(app, resources={r"/api/*": {"origins": config.cors_origins}},
-                  allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
+                  allow_headers=["Content-Type", "Authorization", "X-Request-ID", "X-Device-Session"],
                   expose_headers=["X-Request-ID"],
                   methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"])
 

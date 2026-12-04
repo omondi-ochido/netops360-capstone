@@ -183,7 +183,7 @@ def require_auth(fn):
     return wrapper
 
 
-def require_permission(*permission_keys):
+def _permission_guard(permission_keys, allowed_roles=()):
     def decorate(fn):
         @wraps(fn)
         def wrapper(*args, **kwargs):
@@ -201,7 +201,9 @@ def require_permission(*permission_keys):
                 permissions = set(container.repo.get_user_permissions(
                     identity["sub"], role_ids=getattr(g, "auth_role_ids", None),
                 ))
-                if not set(permission_keys).issubset(permissions):
+                has_permissions = set(permission_keys).issubset(permissions)
+                has_allowed_role = bool(set(allowed_roles).intersection(g.auth_roles))
+                if not (has_permissions or has_allowed_role):
                     raise ForbiddenError()
                 if MFA_ENFORCEMENT_ENABLED and g.auth_requires_mfa and identity.get("aal", "aal1") != "aal2":
                     raise ForbiddenError("Verify your authenticator app before continuing.", code="mfa_required")
@@ -215,6 +217,15 @@ def require_permission(*permission_keys):
             return fn(*args, **kwargs)
         return wrapper
     return decorate
+
+
+def require_permission(*permission_keys):
+    return _permission_guard(permission_keys)
+
+
+def require_permission_or_roles(permission_key, *role_names):
+    """Require a permission, or one of the explicitly allowed roles."""
+    return _permission_guard((permission_key,), role_names)
 
 
 def require_backup_automation(permission_key):

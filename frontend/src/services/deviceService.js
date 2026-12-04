@@ -18,6 +18,11 @@ export function mapDevice(row) {
     monitoringEnabled: Boolean(row.monitoring_enabled ?? row.monitoringEnabled),
     monitoringMethod: row.monitoring_method || row.monitoringMethod,
     monitorIntervalSeconds: row.monitor_interval_seconds || row.monitorIntervalSeconds,
+    subnet: row.subnet || "",
+    vlan: row.vlan || "",
+    gateway: row.gateway || "",
+    addressAssignment: row.address_assignment || "",
+    dhcpLease: row.dhcp_lease || null,
   };
 }
 
@@ -54,5 +59,76 @@ export async function fetchDeviceHistory(deviceId, params = {}) {
 
 export async function backupDeviceConfig(deviceId) {
   const payload = await apiRequest(`/api/devices/${encodeURIComponent(deviceId)}/backup`, { method: "POST" });
+  return resourceData(payload);
+}
+
+export async function loginDevice(deviceId, credentials) {
+  const payload = await apiRequest(`/api/devices/${encodeURIComponent(deviceId)}/login`, {
+    method: "POST", body: JSON.stringify(credentials), timeoutMs: 60000,
+  });
+  return resourceData(payload);
+}
+
+export async function runDeviceCommands(deviceId, commands, sessionToken) {
+  const payload = await apiRequest(`/api/devices/${encodeURIComponent(deviceId)}/configure`, {
+    method: "POST",
+    headers: { "X-Device-Session": sessionToken },
+    body: JSON.stringify({ commands, save_config: false }),
+    timeoutMs: 60000,
+  });
+  return resourceData(payload);
+}
+
+export async function fetchDeviceDhcpDns(deviceId, sessionToken) {
+  const payload = await apiRequest(`/api/devices/${encodeURIComponent(deviceId)}/dhcp-dns`, {
+    headers: { "X-Device-Session": sessionToken },
+    timeoutMs: 60000,
+  });
+  return resourceData(payload);
+}
+
+export async function updateDeviceDhcpDns(deviceId, changes, sessionToken) {
+  const payload = await apiRequest(`/api/devices/${encodeURIComponent(deviceId)}/dhcp-dns`, {
+    method: "POST",
+    headers: { "X-Device-Session": sessionToken },
+    body: JSON.stringify(changes),
+    timeoutMs: 60000,
+  });
+  return resourceData(payload);
+}
+
+export async function fetchDeviceAcls(deviceId, sessionToken) {
+  const payload = await apiRequest(`/api/devices/${encodeURIComponent(deviceId)}/acls`, {
+    headers: { "X-Device-Session": sessionToken },
+    timeoutMs: 60000,
+  });
+  return resourceData(payload);
+}
+
+export async function updateDeviceAcls(deviceId, changes, sessionToken) {
+  const payload = await apiRequest(`/api/devices/${encodeURIComponent(deviceId)}/acls`, {
+    method: "POST",
+    headers: { "X-Device-Session": sessionToken },
+    body: JSON.stringify(changes),
+    timeoutMs: 60000,
+  });
+  return resourceData(payload);
+}
+
+export async function fetchDeviceVlans(deviceId, sessionToken) {
+  const payload = await apiRequest(`/api/devices/${encodeURIComponent(deviceId)}/vlans`, {
+    headers: { "X-Device-Session": sessionToken },
+    timeoutMs: 60000,
+  });
+  return resourceData(payload);
+}
+
+export async function updateDeviceVlans(deviceId, changes, sessionToken) {
+  const payload = await apiRequest(`/api/devices/${encodeURIComponent(deviceId)}/vlans`, {
+    method: "POST",
+    headers: { "X-Device-Session": sessionToken },
+    body: JSON.stringify(changes),
+    timeoutMs: 60000,
+  });
   return resourceData(payload);
 }

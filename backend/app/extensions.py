@@ -11,6 +11,7 @@ from app.services.auth_service import AuthService
 from app.services.backup_service import BackupService
 from app.services.credential_service import CredentialService
 from app.services.device_service import DeviceService
+from app.services.device_config_service import DeviceConfigService
 from app.services.incident_service import IncidentService
 from app.services.monitoring_service import MonitoringService, MonitorRunner
 from app.services.retention_service import RetentionService
@@ -56,6 +57,7 @@ class Container:
         self.incidents = IncidentService(repo, automation=self.automation)
         self.rules = RuleEngine(repo, incident_service=self.incidents)
         self.devices = DeviceService(repo)
+        self.device_config = DeviceConfigService(repo, config, self.audit)
         self.monitoring = MonitoringService(
             repo, config, evaluator=self.rules.evaluate_and_apply, credentials=self.credentials,
         )

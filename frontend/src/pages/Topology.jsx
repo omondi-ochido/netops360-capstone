@@ -116,6 +116,7 @@ function TopologyNode({ node, onViewDevice, positioned = false }) {
   const status = deviceStatus(device);
   const protocol = device?.monitoringMethod?.toUpperCase();
   const latency = Number.isFinite(device?.latencyMs) ? `${device.latencyMs.toFixed(2)} ms` : "N/A";
+  const nodeIpAddress = device?.addressAssignment ? device.ipAddress : node.ipAddress || device?.ipAddress;
   const style = positioned
     ? { left: `${(node.x / MAP_WIDTH) * 100}%`, top: `${node.top}px` }
     : undefined;
@@ -125,14 +126,20 @@ function TopologyNode({ node, onViewDevice, positioned = false }) {
       {...(hasDevice ? { type: "button", onClick: () => onViewDevice?.(device) } : {})}
       className={`topology-node ${positioned ? "topology-node-positioned" : ""} ${status.tone}`}
       style={style}
-      aria-label={`${node.hostname || device?.hostname}, ${node.ipAddress || device?.ipAddress}, ${status.status}`}
+      aria-label={`${node.hostname || device?.hostname}, ${nodeIpAddress}, ${status.status}`}
     >
       <div className="topology-node-heading">
         <span className="topology-device-icon"><DeviceGlyph kind={node.kind || device?.deviceType?.toLowerCase()} /></span>
         <span className="topology-node-name">{node.hostname || device?.hostname}</span>
         <span className={`topology-status-dot ${status.tone}`} title={status.status} />
       </div>
-      <span className="topology-node-ip">{node.ipAddress || device?.ipAddress}</span>
+      <span className="topology-node-ip">{nodeIpAddress}</span>
+      {device?.addressAssignment && (
+        <span className="topology-node-address-meta">
+          {device.subnet || "Subnet unknown"}{device.vlan ? ` · ${device.vlan}` : ""}
+          <span className={`status-badge ${device.addressAssignment === "DHCP" ? "device-session-badge" : "neutral"}`}>{device.addressAssignment}</span>
+        </span>
+      )}
       <div className="topology-node-meta">
         <span className="topology-type-label">{node.kind || device?.deviceType || "Device"}</span>
         <span className="status-badge neutral topology-protocol">{protocol && protocol !== "NONE" ? protocol : "—"}</span>
