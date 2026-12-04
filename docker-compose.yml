@@ -1,0 +1,101 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "5050:5050"
+    environment:
+      - FLASK_ENV=production
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+      - SUPABASE_JWT_ISSUER=${SUPABASE_JWT_ISSUER}
+      - SUPABASE_JWT_AUDIENCE=authenticated
+      - AUTH_TEST_BYPASS=false
+      - MFA_ENFORCEMENT_ENABLED=true
+      - NETOPS_SSH_USERNAME=${NETOPS_SSH_USERNAME}
+      - NETOPS_SSH_PASSWORD=${NETOPS_SSH_PASSWORD}
+      - NETOPS_SWITCH_SSH_USERNAME=${NETOPS_SWITCH_SSH_USERNAME}
+      - NETOPS_SWITCH_SSH_PASSWORD=${NETOPS_SWITCH_SSH_PASSWORD}
+      - SSH_TIMEOUT_SECONDS=15
+      - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL}
+      - N8N_WEBHOOK_SECRET=${N8N_WEBHOOK_SECRET}
+      - N8N_BACKUP_API_TOKEN=${N8N_BACKUP_API_TOKEN}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - TASK_BACKEND=celery
+      - SCHEDULER_MODE=celery_beat
+      - NETOPS_BACKUP_ENCRYPTION_KEY=${NETOPS_BACKUP_ENCRYPTION_KEY}
+      - NETOPS_CREDENTIAL_ENCRYPTION_KEY=${NETOPS_CREDENTIAL_ENCRYPTION_KEY}
+      - BACKUP_RETENTION_COUNT=30
+      - BACKUP_RETENTION_DAYS=90
+      - MONITORING_RETENTION_DAYS=90
+      - INCIDENT_ARCHIVE_DAYS=180
+      - CORS_ALLOWED_ORIGINS=http://localhost:5173
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=info"]
+    environment:
+      - FLASK_ENV=production
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+      - SUPABASE_JWT_ISSUER=${SUPABASE_JWT_ISSUER}
+      - SUPABASE_JWT_AUDIENCE=authenticated
+      - AUTH_TEST_BYPASS=false
+      - MFA_ENFORCEMENT_ENABLED=true
+      - NETOPS_SSH_USERNAME=${NETOPS_SSH_USERNAME}
+      - NETOPS_SSH_PASSWORD=${NETOPS_SSH_PASSWORD}
+      - NETOPS_SWITCH_SSH_USERNAME=${NETOPS_SWITCH_SSH_USERNAME}
+      - NETOPS_SWITCH_SSH_PASSWORD=${NETOPS_SWITCH_SSH_PASSWORD}
+      - SSH_TIMEOUT_SECONDS=15
+      - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL}
+      - N8N_WEBHOOK_SECRET=${N8N_WEBHOOK_SECRET}
+      - N8N_BACKUP_API_TOKEN=${N8N_BACKUP_API_TOKEN}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - TASK_BACKEND=celery
+      - NETOPS_BACKUP_ENCRYPTION_KEY=${NETOPS_BACKUP_ENCRYPTION_KEY}
+      - NETOPS_CREDENTIAL_ENCRYPTION_KEY=${NETOPS_CREDENTIAL_ENCRYPTION_KEY}
+      - BACKUP_RETENTION_COUNT=30
+      - BACKUP_RETENTION_DAYS=90
+      - MONITORING_RETENTION_DAYS=90
+      - INCIDENT_ARCHIVE_DAYS=180
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["celery", "-A", "app.tasks.celery_app", "beat", "--loglevel=info"]
+    environment:
+      - FLASK_ENV=production
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - TASK_BACKEND=celery
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+volumes:
+  redis_data:

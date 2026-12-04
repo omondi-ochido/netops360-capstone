@@ -4,7 +4,7 @@ from app.extensions import get_container
 from app.utils.auth import require_permission
 from app.utils.responses import ok, ok_list
 from app.utils.validators import (
-    parse_pagination, parse_timestamp_arg, validate_status,
+    parse_bool_arg, parse_pagination, parse_timestamp_arg, validate_status,
 )
 
 bp = Blueprint("monitoring", __name__, url_prefix="/api/monitoring")
@@ -45,11 +45,26 @@ def summary():
     return ok(get_container().monitoring.summary())
 
 
+@bp.get("/health")
+@require_permission("monitoring.read")
+def monitoring_health():
+    return ok(get_container().monitoring.health_status())
+
+
 @bp.post("/run")
 @require_permission("monitoring.manage")
 def run_now():
     """Trigger an immediate check of all monitored devices."""
-    results = get_container().monitoring.run_cycle(
+    c = get_container()
+    if parse_bool_arg(request.args.get("async"), "async"):
+        job, created = c.jobs.enqueue(
+            "monitoring.cycle",
+            {"only_due": False},
+            idempotency_key="manual:monitoring:cycle",
+            execute_now=False,
+        )
+        return ok({"queued": True, "created": created, "job": job}, 202)
+    results = c.monitoring.run_cycle(
         only_due=False, persist_async=True, use_snapshot=True,
     )
     return ok({"checked": len(results), "results": results})

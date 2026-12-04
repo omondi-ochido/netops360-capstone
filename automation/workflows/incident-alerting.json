@@ -20,7 +20,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const p = $json.body ?? $json;\nconst headers = $json.headers ?? {};\nconst supplied = headers['x-netops-webhook-token'] || headers['X-NetOps-Webhook-Token'];\nconst expected = $env.NETOPS_WEBHOOK_SECRET || '';\nconst suppliedBytes = Buffer.from(typeof supplied === 'string' ? supplied : '');\nconst expectedBytes = Buffer.from(expected);\nif (!expected || suppliedBytes.length !== expectedBytes.length || !require('crypto').timingSafeEqual(suppliedBytes, expectedBytes)) throw new Error('Unauthorized incident webhook');\nconst events = ['incident.opened','incident.acknowledged','incident.resolved'];\nconst required = ['id','title','severity'];\nif (!events.includes(p.event_type)) throw new Error('Unsupported event_type');\nif (!p.incident || required.some(k => typeof p.incident[k] !== 'string' || !p.incident[k].trim())) throw new Error('Missing incident fields');\nif (!p.device || typeof p.device.hostname !== 'string' || !p.device.hostname || typeof p.device.ip_address !== 'string' || !p.device.ip_address || typeof p.device.site !== 'string' || !p.device.site) throw new Error('Missing device fields');\nif (typeof p.timestamp !== 'string' || Number.isNaN(Date.parse(p.timestamp)) || !p.automation_log_id) throw new Error('Missing or invalid timestamp or automation_log_id');\nif (!['critical','warning','info'].includes(p.incident.severity)) throw new Error('Unsupported severity');\nconst incident = p.incident, device = p.device;\nconst resolved = p.event_type === 'incident.resolved';\nconst priority = incident.severity === 'critical' ? 'HIGH PRIORITY' : incident.severity === 'warning' ? 'Warning' : 'Informational';\nconst message = `${resolved ? 'RECOVERY' : priority}: ${incident.title}\\nHost: ${device.hostname} (${device.ip_address})\\nSite: ${device.site}\\nSeverity: ${incident.severity}\\nMetric: ${incident.trigger_metric ?? p.rule?.metric ?? 'n/a'} = ${incident.trigger_value ?? 'n/a'}\\nDetected: ${p.timestamp}\\nStatus: ${incident.status}\\nReference: ${incident.id}`;\nconst channel = ($env.NETOPS_ALERT_CHANNEL || 'discord').toLowerCase();\nif (!['email','telegram','discord','slack','none'].includes(channel)) throw new Error('Unsupported NETOPS_ALERT_CHANNEL');\nif (incident.severity === 'info' && $env.NETOPS_NOTIFY_INFO !== 'true') return [{json:{...p, message, channel:'none', skipped:true}}];\nif (p.event_type === 'incident.acknowledged' && $env.NETOPS_NOTIFY_ACKNOWLEDGED !== 'true') return [{json:{...p, message, channel:'none', skipped:true}}];\nreturn [{json:{...p, message, channel, skipped:false}}];"
+        "jsCode": "const crypto = require('crypto');\nconst p = $json.body ?? $json;\nconst headers = {};\nfor (const [k, v] of Object.entries($json.headers ?? {})) {\n  headers[k.toLowerCase()] = Array.isArray(v) ? v[0] : v;\n}\nconst secret = $env.NETOPS_WEBHOOK_SECRET || '';\nif (!secret) throw new Error('NETOPS_WEBHOOK_SECRET is not configured');\nconst rawBody = JSON.stringify(p);\nconst tsHeader = headers['x-netops-timestamp'];\nconst nonceHeader = headers['x-netops-nonce'];\nif (tsHeader !== undefined) {\n  const tsNum = Number(tsHeader);\n  const nowSec = Math.floor(Date.now() / 1000);\n  if (!Number.isFinite(tsNum) || Math.abs(nowSec - tsNum) > 300) {\n    throw new Error('Stale or invalid webhook timestamp');\n  }\n}\nconst sigV2 = headers['x-netops-signature-v2'];\nconst sigV1 = headers['x-netops-signature'];\nconst tok = headers['x-netops-webhook-token'];\nconst safeEq = (a, b) => {\n  const ab = Buffer.from(typeof a === 'string' ? a : '');\n  const bb = Buffer.from(typeof b === 'string' ? b : '');\n  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);\n};\nlet authorized = false;\nif (sigV2 && tsHeader && nonceHeader) {\n  const expectedV2 = 'sha256=' + crypto.createHmac('sha256', secret).update(`${tsHeader}.${nonceHeader}.${rawBody}`).digest('hex');\n  authorized = safeEq(sigV2, expectedV2);\n} else if (sigV1) {\n  const expectedV1 = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody).digest('hex');\n  authorized = safeEq(sigV1, expectedV1);\n} else if (tok) {\n  authorized = safeEq(tok, secret);\n}\nif (!authorized) throw new Error('Unauthorized incident webhook');\nconst events = ['incident.opened','incident.acknowledged','incident.resolved'];\nconst required = ['id','title','severity'];\nif (!events.includes(p.event_type)) throw new Error('Unsupported event_type');\nif (!p.incident || required.some(k => typeof p.incident[k] !== 'string' || !p.incident[k].trim())) throw new Error('Missing incident fields');\nif (!p.device || typeof p.device.hostname !== 'string' || !p.device.hostname || typeof p.device.ip_address !== 'string' || !p.device.ip_address || typeof p.device.site !== 'string' || !p.device.site) throw new Error('Missing device fields');\nif (typeof p.timestamp !== 'string' || Number.isNaN(Date.parse(p.timestamp)) || !p.automation_log_id) throw new Error('Missing or invalid timestamp or automation_log_id');\nif (!['critical','warning','info'].includes(p.incident.severity)) throw new Error('Unsupported severity');\nconst incident = p.incident, device = p.device;\nconst resolved = p.event_type === 'incident.resolved';\nconst priority = incident.severity === 'critical' ? 'HIGH PRIORITY' : incident.severity === 'warning' ? 'Warning' : 'Informational';\nconst extra = resolved && incident.duration_seconds != null ? `\\nDuration: ${incident.duration_seconds}s` : '';\nconst corr = incident.correlation_id ? `\\nCorrelation: ${incident.correlation_id}` : '';\nconst message = `${resolved ? 'RECOVERY' : priority}: ${incident.title}\\nHost: ${device.hostname} (${device.ip_address})\\nSite: ${device.site}\\nSeverity: ${incident.severity}\\nMetric: ${incident.trigger_metric ?? p.rule?.metric ?? 'n/a'} = ${incident.trigger_value ?? 'n/a'}\\nDetected: ${p.timestamp}\\nStatus: ${incident.status}${extra}${corr}\\nReference: ${incident.id}`;\nconst channel = ($env.NETOPS_ALERT_CHANNEL || 'discord').toLowerCase();\nif (!['email','telegram','discord','slack','none'].includes(channel)) throw new Error('Unsupported NETOPS_ALERT_CHANNEL');\nif (incident.severity === 'info' && $env.NETOPS_NOTIFY_INFO !== 'true') return [{json:{...p, message, channel:'none', skipped:true}}];\nif (p.event_type === 'incident.acknowledged' && $env.NETOPS_NOTIFY_ACKNOWLEDGED !== 'true') return [{json:{...p, message, channel:'none', skipped:true}}];\nreturn [{json:{...p, message, channel, skipped:false}}];"
       },
       "id": "5d0a2e1f-a588-47f8-9884-aaf42131192d",
       "name": "Validate and Format",
@@ -289,7 +289,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const input = $('Validate and Format').first().json;\nconst out = $json ?? {};\nconst statusCode = Number(out.statusCode ?? 0);\nconst body = out.body ?? out;\nconst httpAccepted = statusCode >= 200 && statusCode < 300;\nlet providerAccepted = !out.error;\nif (input.channel === 'telegram') providerAccepted = httpAccepted && body?.ok === true;\nelse if (input.channel === 'slack') providerAccepted = httpAccepted && (body === 'ok' || body?.ok === true);\nelse if (input.channel === 'discord') providerAccepted = httpAccepted;\nelse if (input.channel === 'email') providerAccepted = !out.error;\nconst skipped = input.skipped === true || input.channel === 'none';\nconst failed = !skipped && !providerAccepted;\nconst summary = skipped ? 'Notification skipped by configured policy' : failed ? `Notification provider failed (${input.channel})` : `Notification accepted by ${input.channel}`;\nconst callback = {automation_log_id:input.automation_log_id, execution_id:String($execution.id), status:failed?'failed':'success', response_summary:summary, error_details:failed?`${input.channel} notification was not accepted by the provider`:null};\nconst raw = JSON.stringify(callback);\nconst signature = 'sha256=' + require('crypto').createHmac('sha256', $env.NETOPS_WEBHOOK_SECRET).update(raw).digest('hex');\nreturn [{json:{callback_body:raw, callback_signature:signature}}];"
+        "jsCode": "const crypto = require('crypto');\nconst input = $('Validate and Format').first().json;\nconst out = $json ?? {};\nconst statusCode = Number(out.statusCode ?? 0);\nconst body = out.body ?? out;\nconst httpAccepted = statusCode >= 200 && statusCode < 300;\nlet providerAccepted = !out.error;\nif (input.channel === 'telegram') providerAccepted = httpAccepted && body?.ok === true;\nelse if (input.channel === 'slack') providerAccepted = httpAccepted && (body === 'ok' || body?.ok === true);\nelse if (input.channel === 'discord') providerAccepted = httpAccepted;\nelse if (input.channel === 'email') providerAccepted = !out.error;\nconst skipped = input.skipped === true || input.channel === 'none';\nconst failed = !skipped && !providerAccepted;\nconst summary = skipped ? 'Notification skipped by configured policy' : failed ? `Notification provider failed (${input.channel})` : `Notification accepted by ${input.channel}`;\nconst callback = {automation_log_id:input.automation_log_id, execution_id:String($execution.id), status:failed?'failed':'success', response_summary:summary, error_details:failed?`${input.channel} notification was not accepted by the provider`:null};\nconst raw = JSON.stringify(callback);\nconst ts = String(Math.floor(Date.now() / 1000));\nconst nonce = crypto.randomUUID();\nconst signature = 'sha256=' + crypto.createHmac('sha256', $env.NETOPS_WEBHOOK_SECRET).update(raw).digest('hex');\nconst signatureV2 = 'sha256=' + crypto.createHmac('sha256', $env.NETOPS_WEBHOOK_SECRET).update(`${ts}.${nonce}.${raw}`).digest('hex');\nreturn [{json:{callback_body:raw, callback_signature:signature, callback_signature_v2:signatureV2, callback_timestamp:ts, callback_nonce:nonce}}];"
       },
       "id": "a2e4ded7-b534-4c55-b2cc-b6198e8aafd8",
       "name": "Build Execution Callback",
@@ -314,6 +314,18 @@
             {
               "name": "X-NetOps-Signature",
               "value": "={{$json.callback_signature}}"
+            },
+            {
+              "name": "X-NetOps-Signature-V2",
+              "value": "={{$json.callback_signature_v2}}"
+            },
+            {
+              "name": "X-NetOps-Timestamp",
+              "value": "={{$json.callback_timestamp}}"
+            },
+            {
+              "name": "X-NetOps-Nonce",
+              "value": "={{$json.callback_nonce}}"
             }
           ]
         },
@@ -322,11 +334,7 @@
         "rawContentType": "application/json",
         "body": "={{$json.callback_body}}",
         "options": {
-          "timeout": 10000,
-          "retry": {
-            "maxTries": 3,
-            "waitBetweenTries": 1000
-          }
+          "timeout": 10000
         }
       },
       "id": "f51b2307-c2d6-467b-a4d4-e063d006128c",
@@ -336,11 +344,14 @@
       "position": [
         1390,
         280
-      ]
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
     },
     {
       "parameters": {
-        "jsCode": "const p = $json;\nconst isSupported = ['router','switch'].includes(String(p.device?.device_type || '').toLowerCase());\nconst policyEnabled = (p.incident?.severity === 'critical' && $env.NETOPS_BACKUP_ON_CRITICAL === 'true') || (p.incident?.severity === 'warning' && $env.NETOPS_BACKUP_ON_WARNING === 'true');\nif ($env.NETOPS_BACKUP_EVENT_ENABLED !== 'true' || p.event_type !== 'incident.opened' || !p.device?.id || !p.incident?.id || !isSupported || !policyEnabled) return [];\nreturn [{json:p}];"
+        "jsCode": "const p = $json;\nconst isSupported = ['router','switch','firewall'].includes(String(p.device?.device_type || '').toLowerCase());\nconst policyEnabled = (p.incident?.severity === 'critical' && $env.NETOPS_BACKUP_ON_CRITICAL === 'true') || (p.incident?.severity === 'warning' && $env.NETOPS_BACKUP_ON_WARNING === 'true');\nif ($env.NETOPS_BACKUP_EVENT_ENABLED !== 'true' || p.event_type !== 'incident.opened' || !p.device?.id || !p.incident?.id || !isSupported || !policyEnabled) return [];\nreturn [{json:p}];"
       },
       "id": "2bde698f-9d7a-4b55-b8ce-4e5f41e7c900",
       "name": "Select Incident Backup Events",
@@ -383,6 +394,9 @@
         930,
         640
       ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
       "onError": "continueRegularOutput"
     }
   ],
